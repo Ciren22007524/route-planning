@@ -38,6 +38,20 @@
         <div id="compare-file" hidden>
           <label class="field"><span id="scenario-label">情境 JSON</span><input id="scenario-file" type="file" accept=".json,application/json"></label>
         </div>
+        <form id="quick-delay" class="quick-delay" hidden>
+          <h3>快速試算</h3>
+          <label class="field">延誤類型
+            <select id="delay-kind">
+              <option value="departure_delay">晚出車</option>
+              <option value="service_overrun">服務超時</option>
+            </select>
+          </label>
+          <label class="field"><span id="delay-target-label">車輛</span><select id="delay-target"></select></label>
+          <label class="field">延誤（分鐘）
+            <input id="delay-minutes" type="number" min="1" max="150119987579016" step="1" value="15" required>
+          </label>
+          <button id="run-delay" class="button" type="submit">套用延誤</button>
+        </form>
         <label id="variant-field" class="field" hidden>選擇情境<select id="variant"></select></label>
         <p id="compare-help" class="hint" hidden></p>
       </section>
@@ -48,9 +62,33 @@
         <span class="time-unit">相對案例起點</span>
       </header>
       <p id="status" class="status" aria-live="polite" hidden></p>
-      <section id="metrics" class="metrics" aria-label="配送統計"></section>
-      <div id="boards" class="boards"></div>
-      <div id="details" class="details"></div>
+      <div id="workspace-actions" class="workspace-actions" hidden>
+        <nav class="view-nav" aria-label="工作台檢視">
+          <button id="view-timeline" class="tab" type="button" aria-pressed="true">時間軸</button>
+          <button id="view-dispatch" class="tab" type="button" aria-pressed="false">出車前複核</button>
+        </nav>
+        <div class="delivery-actions">
+          <label class="delivery-target">交付方案<select id="dispatch-target"></select></label>
+          <button id="download-dispatch" type="button" class="button">下載交付 ZIP</button>
+        </div>
+      </div>
+      <div id="timeline-view">
+        <section id="metrics" class="metrics" aria-label="配送統計"></section>
+        <div id="boards" class="boards"></div>
+        <div id="details" class="details"></div>
+      </div>
+      <section id="dispatch-view" class="panel" aria-label="出車前複核" hidden>
+        <header class="panel-title">
+          <div><h2>出車前複核</h2><p id="review-target"></p></div>
+          <span id="review-state" class="badge"></span>
+        </header>
+        <div class="lock-controls">
+          <label class="field">鎖定檔 JSON（選填）<input id="dispatch-locks" type="file" accept=".json,application/json"></label>
+          <button id="clear-locks" type="button" class="button secondary" hidden>移除鎖定檔</button>
+          <p id="lock-summary" class="hint"></p>
+        </div>
+        <div id="review-results"></div>
+      </section>
     </div>
   </main>
 </body>

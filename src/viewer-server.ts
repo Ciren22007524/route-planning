@@ -7,10 +7,11 @@ const files = new Map([
   ['/', ['web/index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['web/styles.css', 'text/css; charset=utf-8']],
   ['/demo.json', ['cases/large.json', 'application/json; charset=utf-8']],
+  ['/node_modules/fflate/esm/browser.js', ['node_modules/fflate/esm/browser.js', 'text/javascript; charset=utf-8']],
 ]);
 const modules = [
-  'browser', 'browser-model', 'delay', 'diagnose', 'diff', 'exact', 'heuristics', 'input',
-  'random', 'replan', 'revise', 'route', 'slack', 'solve', 'validate',
+  'browser', 'browser-dispatch', 'browser-model', 'csv', 'delay', 'diagnose', 'diff', 'exact', 'heuristics', 'input',
+  'random', 'replan', 'revise', 'route', 'preflight', 'slack', 'solve', 'validate', 'version-body',
 ];
 for (const name of modules) files.set('/modules/' + name + '.js', ['dist/' + name + '.js', 'text/javascript; charset=utf-8']);
 

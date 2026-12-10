@@ -1,3 +1,5 @@
+import { buildDelivery, quickDelay, type DelayKind } from './browser-dispatch.js';
+import { preflight } from './preflight.js';
 import { timeScale, toTimeline, type Plan, type Timeline } from './browser-model.js';
 import { simulateDelays } from './delay.js';
 import { prepareDiagnosis } from './diagnose.js';
@@ -7,9 +9,10 @@ import { matchOrders } from './revise.js';
 import { solve } from './solve.js';
 import { readValidatedPlan } from './validate.js';
 
-type Mode = 'none' | 'plan' | 'scenario' | 'delay';
 type Case = { value: Record<string, unknown>; problem: Problem; name: string };
-type Comparison = { view: Timeline; changes?: ReturnType<typeof comparePlanVersions>; delay?: ReturnType<typeof simulateDelays>['scenarios'][number] };
+type DispatchTarget = { current: Case; plan: Plan; label: string };
+type Comparison = { view: Timeline; changes?: ReturnType<typeof comparePlanVersions>; delay?: ReturnType<typeof simulateDelays>['scenarios'][number]; source?: DispatchTarget };
+type ScenarioOption = { name: string; load: () => Comparison; result?: Comparison; quick?: boolean };
 
 function control<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -29,12 +32,17 @@ let baseline: Plan | undefined;
 let baselineName = '';
 let otherCase: Case | undefined;
 let comparison: Comparison | undefined;
-let scenarioOptions: { name: string; load: () => Comparison }[] = [];
+let scenarioOptions: ScenarioOption[] = [];
 let demo = false;
 let focusVehicle = '';
 let focusStop = '';
 let focusSide = 0;
 let generation = 0;
+let workspaceView: 'timeline' | 'dispatch' = 'timeline';
+let deliverySide = 0;
+let downloading = false;
+let lastDeliveryPlan: Plan | undefined;
+const lockFiles = new WeakMap<Plan, { name: string; locks: unknown }>();
 
 function message(text = '', error = false) {
   status.textContent = text;
@@ -109,6 +117,8 @@ function selectRoute(side: number, vehicleId: string, stopId = '') {
   focusVehicle = vehicleId;
   focusStop = stopId;
   focusSide = side;
+  workspaceView = 'timeline';
+  renderDispatch();
   renderDetails(currentViews());
   (document.querySelector<HTMLTableRowElement>('.selected-stop') ?? control<HTMLSelectElement>('route-selector'))?.focus();
 }
@@ -265,14 +275,165 @@ function renderDetails(views: Timeline[]) {
   } else panel.append(element('p', 'empty', '沒有可檢視的路線。'));
   output.append(panel);
 
-  const pending = views.flatMap(view => view.unassigned.map(stop => [
-    view.label, stop.stopId, stop.shipmentId ?? '—', typeof stop.message === 'string' ? stop.message : (stop.reason ?? '—'),
-  ]));
+  const pending = views.flatMap((view, side) => view.unassigned.map(stop => ({ view, side, stop })));
   const omissions = mount('未排入訂單', '未排入訂單', pending.length ? pending.length + ' 筆' : undefined).panel;
-  omissions.append(pending.length ? table(['計畫', '停靠點', '託運單', '原因'], pending) :
-    element('p', 'empty', '所有訂單均已排入。'));
+  if (pending.length) {
+    const rows = table(['計畫', '停靠點', '託運單', '原因'], pending.map(({ view, stop }) => [
+      view.label, stop.stopId, stop.shipmentId ?? '—', typeof stop.message === 'string' ? stop.message : (stop.reason ?? '—'),
+    ]));
+    rows.querySelectorAll('tbody tr').forEach((row, index) => {
+      const { side, stop } = pending[index];
+      const target = row as HTMLTableRowElement;
+      target.dataset.side = String(side);
+      target.dataset.pending = stop.stopId;
+      target.tabIndex = -1;
+    });
+    omissions.append(rows);
+  } else omissions.append(element('p', 'empty', '所有訂單均已排入。'));
   output.append(omissions);
 }
+function deliveryTargets(): DispatchTarget[] {
+  if (!baseline || !baselineCase) return [];
+  const targets = [{ current: baselineCase, plan: baseline, label: '基準計畫' }];
+  if (comparison?.source) targets.push(comparison.source);
+  return targets;
+}
+
+function openPending(side: number, stopId: string) {
+  workspaceView = 'timeline';
+  renderDispatch();
+  const row = [...control('details').querySelectorAll<HTMLTableRowElement>('tr[data-pending]')]
+    .find(item => item.dataset.side === String(side) && item.dataset.pending === stopId);
+  if (row) {
+    row.classList.add('selected-stop');
+    row.focus();
+  }
+}
+
+function renderDispatch() {
+  const targets = deliveryTargets();
+  if (deliverySide >= targets.length) deliverySide = 0;
+  const target = targets[deliverySide];
+  const showingReview = workspaceView === 'dispatch' && target !== undefined;
+  control('workspace-actions').hidden = !target;
+  control('timeline-view').hidden = showingReview;
+  control('dispatch-view').hidden = !showingReview;
+  control('view-timeline').setAttribute('aria-pressed', String(!showingReview));
+  control('view-dispatch').setAttribute('aria-pressed', String(showingReview));
+  if (lastDeliveryPlan !== target?.plan) {
+    control<HTMLInputElement>('dispatch-locks').value = '';
+    lastDeliveryPlan = target?.plan;
+  }
+  if (!target) return;
+
+  const select = control<HTMLSelectElement>('dispatch-target');
+  select.replaceChildren(...targets.map((item, index) => {
+    const option = element('option', '', item.label);
+    option.value = String(index);
+    return option;
+  }));
+  select.value = String(deliverySide);
+  const lockFile = lockFiles.get(target.plan);
+  const report = preflight(target.current.problem, target.plan, lockFile);
+  const download = control<HTMLButtonElement>('download-dispatch');
+  download.disabled = downloading || report.status === 'blocked';
+  download.title = report.status === 'blocked' ? '請先處理出車前複核列出的鎖定違反。' : '';
+  if (!showingReview) return;
+
+  control('review-target').textContent = target.label + ' · ' + report.locks.requestedGroups + ' 組鎖定';
+  const indicator = control('review-state');
+  indicator.className = 'badge' + (report.status === 'blocked' ? ' risk' : report.status === 'review' ? ' review' : '');
+  indicator.textContent = report.status === 'blocked' ? '有阻擋項目' : report.status === 'review' ? '待複核' : '檢查通過';
+  control('lock-summary').textContent = lockFile?.name ?? '尚未提供鎖定檔。';
+  control('clear-locks').hidden = !lockFile;
+  const results = control('review-results');
+  results.replaceChildren();
+  const focus = (vehicleId?: string, stopId?: string) => {
+    if (vehicleId) selectRoute(deliverySide, vehicleId, stopId);
+    else if (stopId) openPending(deliverySide, stopId);
+  };
+  const rows: [string, string, string, string?, string?][] = [];
+  for (const issue of report.validation.issues) rows.push(['計畫無效', issue.path, issue.message]);
+  for (const issue of report.locks.issues) {
+    if (issue.code === 'unassigned') rows.push(['鎖定違反', issue.stopId, '指定 ' + issue.vehicleId + ' 承運，但尚未排入', undefined, issue.stopId]);
+    else if (issue.code === 'wrong_vehicle') rows.push(['鎖定違反', issue.stopId,
+      '指定 ' + issue.vehicleId + '，實際由 ' + issue.actualVehicleId + ' 承運', issue.actualVehicleId, issue.stopId]);
+    else rows.push(['鎖定違反', issue.stopId, '應排在 ' + issue.previousStopId + ' 之後', issue.vehicleId, issue.stopId]);
+  }
+  if (report.review) {
+    const unassigned = new Map(target.plan.unassigned.map(stop => [stop.stopId, stop]));
+    for (const stop of report.review.unassigned) {
+      const detail = unassigned.get(stop.stopId);
+      rows.push(['未排入', stop.stopId, typeof detail?.message === 'string' ? detail.message : (stop.reason ?? '待確認原因'), undefined, stop.stopId]);
+    }
+    for (const vehicle of report.review.zeroDepartureSlackVehicles) rows.push(['零餘裕', vehicle, '出車無可用餘裕', vehicle]);
+    for (const vehicle of report.review.zeroReturnSlackVehicles) rows.push(['零餘裕', vehicle, '返倉無可用餘裕', vehicle]);
+    for (const stop of report.review.zeroDownstreamSlackStops) rows.push(['零餘裕', stop.stopId,
+      stop.vehicleId + ' · 服務開始無可用下游餘裕', stop.vehicleId, stop.stopId]);
+  }
+  if (!rows.length) {
+    results.append(element('p', 'empty', '沒有鎖定違反、未排入訂單或零餘裕項目。'));
+    return;
+  }
+  const grid = table(['類型', '位置', '說明'], rows.map(([category, label, detail]) => [category, label, detail]));
+  grid.querySelectorAll('tbody tr').forEach((line, index) => {
+    const [, label, , vehicleId, stopId] = rows[index];
+    if (!vehicleId && !stopId) return;
+    const button = element('button', 'review-link', label);
+    button.type = 'button';
+    button.addEventListener('click', () => focus(vehicleId, stopId));
+    line.children[1].replaceChildren(button);
+  });
+  results.append(grid);
+}
+
+function renderDelayForm() {
+  const visible = Boolean(baseline) && mode.value === 'delay';
+  control('quick-delay').hidden = !visible;
+  if (!visible) return;
+  const kind = control<HTMLSelectElement>('delay-kind').value as DelayKind;
+  const target = control<HTMLSelectElement>('delay-target');
+  const selected = target.value;
+  const used = baseline!.routes.filter(route => route.stops.length);
+  const options = kind === 'departure_delay'
+    ? used.map(route => ({ id: route.vehicleId, label: route.vehicleId }))
+    : used.flatMap(route => route.stops.map(stop => ({ id: stop.stopId, label: stop.stopId + ' · ' + route.vehicleId })));
+  target.replaceChildren(...options.map(item => {
+    const option = element('option', '', item.label);
+    option.value = item.id;
+    return option;
+  }));
+  if (options.some(item => item.id === selected)) target.value = selected;
+  if (!options.length) target.append(element('option', '', '沒有可用目標'));
+  target.disabled = !options.length;
+  control<HTMLButtonElement>('run-delay').disabled = !options.length;
+  control('delay-target-label').textContent = kind === 'departure_delay' ? '車輛' : '停靠點';
+}
+
+async function downloadDispatch() {
+  const target = deliveryTargets()[deliverySide];
+  if (!target || downloading) return;
+  downloading = true;
+  renderDispatch();
+  try {
+    const archive = await buildDelivery(target.current.value, target.plan, lockFiles.get(target.plan)?.locks, new Date().toISOString());
+    const link = element('a');
+    const url = URL.createObjectURL(new Blob([new Uint8Array(archive.data).buffer], { type: 'application/zip' }));
+    link.href = url;
+    link.download = archive.filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    message('已產生 ' + target.label + ' 的交付 ZIP · 版本 ' + archive.id.slice(0, 12));
+  } catch (error) {
+    message(error instanceof Error ? error.message : String(error), true);
+  } finally {
+    downloading = false;
+    renderDispatch();
+  }
+}
+
 function render() {
   const views = currentViews();
   const active = Boolean(baseline);
@@ -301,6 +462,8 @@ function render() {
   const scale = timeScale(views);
   views.forEach((view, side) => boards.append(timeline(view, scale, side)));
   renderDetails(views);
+  renderDispatch();
+  renderDelayForm();
 
   control('compare-plan').hidden = !active || mode.value !== 'plan';
   control('compare-file').hidden = !active || mode.value === 'none' || mode.value === 'plan';
@@ -317,20 +480,21 @@ function compare(next: Case, plan: Plan, name: string): Comparison {
   if (next.problem.depotId !== baselineCase!.problem.depotId) {
     throw new InputError('兩份案例必須使用相同配送中心與時間起點。');
   }
-  return { view: toTimeline(next.problem, plan, name), changes:
+  return { view: toTimeline(next.problem, plan, name), source: { current: next, plan, label: name }, changes:
     comparePlanVersions(matchOrders(baselineCase!.problem, next.problem).orders, baseline!, plan) };
 }
 function applyVariant() {
   const selected = scenarioOptions[variant.selectedIndex];
-  comparison = selected?.load();
+  comparison = selected ? (selected.result ??= selected.load()) : undefined;
   focusSide = 0;
   focusStop = '';
   message();
   render();
 }
-function loadOptions(options: { name: string; load: () => Comparison }[]) {
+function loadOptions(options: ScenarioOption[], index = 0) {
   scenarioOptions = options;
   variant.replaceChildren(...options.map(option => element('option', '', option.name)));
+  variant.selectedIndex = index;
   applyVariant();
 }
 function setScenario(input: unknown) {
@@ -345,13 +509,15 @@ function setScenario(input: unknown) {
   const values = prepareDiagnosis({ ...baselineCase.value, settings: settings(baselineCase), scenarios: record(input, '$').scenarios });
   loadOptions(values.scenarios.map(scenario => ({
     name: scenario.name,
-    load: () => compare({ ...baselineCase!, problem: scenario.problem }, solve(scenario.problem, values.settings), scenario.name),
+    load: () => compare({ value: scenario.caseValue, name: scenario.name, problem: scenario.problem }, solve(scenario.problem, values.settings), scenario.name),
   })));
 }
 function resetComparison() {
   otherCase = undefined;
   comparison = undefined;
   scenarioOptions = [];
+  deliverySide = 0;
+  control<HTMLInputElement>('dispatch-locks').value = '';
   focusSide = 0;
   focusStop = '';
   for (const id of ['other-case', 'other-plan', 'scenario-file']) control<HTMLInputElement>(id).value = '';
@@ -391,6 +557,7 @@ async function loadDemo() {
     baseline = solve(baselineCase.problem, { algorithm: 'greedy' });
     baselineName = '貪婪插入';
     demo = true;
+    workspaceView = 'timeline';
     focusVehicle = '';
     mode.value = 'none';
     for (const id of ['base-case', 'base-plan']) control<HTMLInputElement>(id).value = '';
@@ -400,6 +567,55 @@ async function loadDemo() {
   }
 }
 
+control('view-timeline').addEventListener('click', () => {
+  workspaceView = 'timeline';
+  renderDispatch();
+});
+control('view-dispatch').addEventListener('click', () => {
+  workspaceView = 'dispatch';
+  renderDispatch();
+});
+control('dispatch-target').addEventListener('change', event => {
+  generation++;
+  deliverySide = Number((event.target as HTMLSelectElement).value);
+  control<HTMLInputElement>('dispatch-locks').value = '';
+  message();
+  renderDispatch();
+});
+onFile('dispatch-locks', (value, name) => {
+  const target = deliveryTargets()[deliverySide];
+  if (!target) return;
+  preflight(target.current.problem, target.plan, value);
+  lockFiles.set(target.plan, { name, locks: record(value, '$').locks });
+  message();
+  renderDispatch();
+});
+control('clear-locks').addEventListener('click', () => {
+  generation++;
+  const target = deliveryTargets()[deliverySide];
+  if (target) lockFiles.delete(target.plan);
+  control<HTMLInputElement>('dispatch-locks').value = '';
+  message();
+  renderDispatch();
+});
+control('download-dispatch').addEventListener('click', () => void downloadDispatch());
+control('delay-kind').addEventListener('change', renderDelayForm);
+control('quick-delay').addEventListener('submit', event => {
+  event.preventDefault();
+  operation(() => {
+    if (!baseline || !baselineCase) return;
+    const kind = control<HTMLSelectElement>('delay-kind').value as DelayKind;
+    const target = control<HTMLSelectElement>('delay-target').value;
+    const minutes = control<HTMLInputElement>('delay-minutes').valueAsNumber;
+    const delay = quickDelay(baselineCase.problem, baseline, kind, target, minutes);
+    const remaining = scenarioOptions.filter(option => !option.quick);
+    workspaceView = 'timeline';
+    loadOptions([...remaining, {
+      name: delay.name, quick: true,
+      load: () => ({ view: toTimeline(baselineCase!.problem, baseline!, delay.name, delay), delay }),
+    }], remaining.length);
+  });
+});
 control('demo').addEventListener('click', () => void loadDemo());
 mode.addEventListener('change', () => {
   generation++;

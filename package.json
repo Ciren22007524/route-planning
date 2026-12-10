@@ -18,5 +18,8 @@
     "@types/node": "^22.0.0",
     "ajv": "^8.18.0",
     "typescript": "~5.9.3"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
   }
 }

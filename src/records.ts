@@ -1,32 +1,13 @@
 import { createHash } from 'node:crypto';
 import { comparePlanVersions } from './diff.js';
-import { InputError, parseProblem, parseSettings, record } from './input.js';
-import { preflight } from './preflight.js';
+import { InputError, record } from './input.js';
+import { canonicalJson, prepareVersion, readPayload, text, timestamp } from './version-body.js';
 import { matchOrders } from './revise.js';
-import type { solve } from './solve.js';
 
 type Kind = 'plan_version' | 'plan_review';
 
-function text(value: unknown, path: string) {
-  if (typeof value !== 'string' || !value.trim()) throw new InputError(path + ': expected a non-empty string');
-  return value;
-}
-
-function timestamp(value: unknown, path: string) {
-  const time = text(value, path);
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(time) || !Number.isFinite(Date.parse(time)) ||
-      new Date(time).toISOString() !== time) {
-    throw new InputError(path + ': expected a valid UTC timestamp (YYYY-MM-DDTHH:mm:ss.sssZ)');
-  }
-  return time;
-}
-
 function digest(value: unknown) {
-  const canonical = JSON.stringify(value, (_, item) =>
-    item && typeof item === 'object' && !Array.isArray(item)
-      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
-      : item);
-  return createHash('sha256').update(canonical).digest('hex');
+  return createHash('sha256').update(canonicalJson(value)).digest('hex');
 }
 
 function hashId(value: unknown, path: string) {
@@ -50,22 +31,6 @@ function readEnvelope(value: unknown, kind: Kind) {
   return { id, body };
 }
 
-function readPayload(caseValue: unknown, planValue: unknown, lockFile: unknown) {
-  const problem = parseProblem(caseValue);
-  const checks = preflight(problem, planValue, lockFile);
-  if (!checks.validation.valid) {
-    const issue = checks.validation.issues[0];
-    throw new InputError('plan ' + issue.path + ': ' + issue.message);
-  }
-  if (checks.locks.issues.length) {
-    const issue = checks.locks.issues[0];
-    throw new InputError('plan violates required lock for ' + JSON.stringify(issue.stopId) + ': ' + issue.code);
-  }
-  const plan = planValue as ReturnType<typeof solve>;
-  parseSettings(plan.solver);
-  return { problem, plan, preflightStatus: checks.status };
-}
-
 function readVersion(value: unknown) {
   const { id, body } = readEnvelope(value, 'plan_version');
   const createdAt = timestamp(body.createdAt, 'version.body.createdAt');
@@ -76,21 +41,15 @@ function readVersion(value: unknown) {
 }
 
 export function recordVersion(caseValue: unknown, planValue: unknown, metadata: unknown, parentValue?: unknown) {
-  const options = record(metadata, '$');
-  const createdAt = timestamp(options.createdAt, '$.createdAt');
-  const lockFile = { locks: options.locks === undefined ? [] : options.locks };
-  const contents = readPayload(caseValue, planValue, lockFile);
+  const { body, contents } = prepareVersion(caseValue, planValue, metadata);
   const parent = parentValue === undefined ? undefined : readVersion(parentValue);
-  if (parent && (parent.problem.depotId !== contents.problem.depotId || parent.createdAt > createdAt)) {
+  if (parent && (parent.problem.depotId !== contents.problem.depotId || parent.createdAt > body.createdAt)) {
     throw new InputError('parent version: expected the same depot and a creation time at or before the new version');
   }
   const diff = parent
     ? comparePlanVersions(matchOrders(parent.problem, contents.problem).orders, parent.plan, contents.plan)
     : null;
-  return envelope({
-    kind: 'plan_version', schemaVersion: 1, createdAt, previousVersionId: parent?.id ?? null,
-    case: caseValue, plan: planValue, lockFile, diff,
-  });
+  return envelope({ ...body, previousVersionId: parent?.id ?? null, diff });
 }
 
 function reviewFields(row: Record<string, unknown>, createdAt: string) {

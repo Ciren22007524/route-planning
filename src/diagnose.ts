@@ -53,7 +53,8 @@ export function prepareDiagnosis(value: unknown) {
       throw new InputError(path + '.type: expected add_vehicle, extend_shift, or widen_window');
     }
     try {
-      return { name: row.name, type: row.type, problem: parseProblem({ ...root, vehicles, stops }) };
+      const caseValue = { ...root, vehicles, stops };
+      return { name: row.name, type: row.type, caseValue, problem: parseProblem(caseValue) };
     } catch (error) {
       if (!(error instanceof InputError)) throw error;
       const addedVehiclePath = '$.vehicles[' + problem.vehicles.length + ']';

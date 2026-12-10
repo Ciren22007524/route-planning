@@ -7,6 +7,11 @@ import { simulateDelays } from '../dist/delay.js';
 import { parseCase } from '../dist/input.js';
 import { solve } from '../dist/solve.js';
 import { createViewerServer } from '../dist/viewer-server.js';
+import { strFromU8, unzipSync } from 'fflate';
+import { buildDelivery, quickDelay } from '../dist/browser-dispatch.js';
+import { exportCsv } from '../dist/csv.js';
+import { prepareDiagnosis } from '../dist/diagnose.js';
+import { recordVersion, verifyRecords } from '../dist/records.js';
 
 function fixture(path) {
   return JSON.parse(readFileSync(new URL('../' + path, import.meta.url), 'utf8'));
@@ -24,7 +29,7 @@ test('viewer serves the offline workspace and its assets without accepting uploa
   const html = await page.text();
   assert.match(html, /配送時間軸/);
   assert.match(html, /\/modules\/browser\.js/);
-  const assets = await Promise.all(['/styles.css', '/modules/browser.js', '/modules/browser-model.js', '/demo.json']
+  const assets = await Promise.all(['/styles.css', '/modules/browser.js', '/modules/browser-model.js', '/modules/browser-dispatch.js', '/node_modules/fflate/esm/browser.js', '/demo.json']
     .map(path => fetch(base + path)));
   for (const response of assets) {
     assert.equal(response.status, 200);
@@ -51,4 +56,46 @@ test('comparison scales cover the original plan and delayed routes on the same a
     start: initial.routes[0].departure, end: revised.routes[0].returnTime,
   });
   assert.deepEqual(timeScale([]), { start: 0, end: 1 });
+});
+
+test('viewer delivery ZIP contains the selected plan CSVs and a CLI-compatible version record', async () => {
+  const input = fixture('examples/eligible-case.json');
+  const { problem, settings } = parseCase(input);
+  const plan = solve(problem, settings);
+  const locks = [{ vehicleId: 'chilled', stopIds: ['cold'] }];
+  const createdAt = '2026-12-10T09:00:00.000Z';
+  const archive = await buildDelivery(input, plan, locks, createdAt);
+  const files = unzipSync(archive.data);
+  assert.deepEqual(Object.keys(files).sort(), ['assigned.csv', 'unassigned.csv', 'version.json']);
+  assert.equal(strFromU8(files['assigned.csv']), exportCsv(problem, plan, 'assigned'));
+  assert.equal(strFromU8(files['unassigned.csv']), exportCsv(problem, plan, 'unassigned'));
+  const version = JSON.parse(strFromU8(files['version.json']));
+  assert.equal(version.id, recordVersion(input, plan, { createdAt, locks }).id);
+  assert.equal(verifyRecords(version).preflightStatus, 'review');
+  assert.equal(archive.filename, 'dispatch-' + version.id.slice(0, 12) + '.zip');
+  await assert.rejects(buildDelivery(input, plan, [{ vehicleId: 'standard', stopIds: ['cold'] }], createdAt), /violates required lock/);
+});
+
+test('delivery from a scenario includes the revised case and all scenario vehicles', async () => {
+  const input = fixture('cases/large.json');
+  const { scenarios, settings } = prepareDiagnosis({ ...input, scenarios: [
+    { name: 'Add van', type: 'add_vehicle', vehicle: { id: 'extra', capacityGrams: 8000, earliestDeparture: 0, latestReturn: 6000 } },
+  ] });
+  const selected = scenarios[0];
+  const plan = solve(selected.problem, settings);
+  const result = await buildDelivery(selected.caseValue, plan, undefined, '2026-12-10T09:00:00.000Z');
+  const version = JSON.parse(strFromU8(unzipSync(result.data)['version.json']));
+  assert.equal(verifyRecords(version).valid, true);
+  assert.ok(version.body.case.vehicles.some(vehicle => vehicle.id === 'extra'));
+  assert.ok(version.body.plan.routes.some(route => route.vehicleId === 'extra'));
+});
+
+test('quick delay converts minutes to the existing scenario events', () => {
+  const { problem, settings } = parseCase(fixture('examples/logistics-case.json'));
+  const baseline = solve(problem, settings);
+  const quick = quickDelay(problem, baseline, 'service_overrun', 'stop-b', 10);
+  const existing = simulateDelays(problem, baseline, fixture('examples/dispatch-delays.json')).scenarios[0];
+  assert.deepEqual(quick.events, existing.events);
+  assert.deepEqual(quick.routes, existing.routes);
+  assert.throws(() => quickDelay(problem, baseline, 'departure_delay', 'van-01', 1.5), /延誤分鐘/);
 });
