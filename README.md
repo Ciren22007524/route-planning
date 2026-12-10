@@ -159,3 +159,34 @@ node dist/cli.js batch cases/batch-120.json
 | 模擬退火 | 346／360 | 44590 | 103.2／32.6 毫秒 |
 
 表內耗時為同一工作區的單次批次比較，實際耗時依環境而異。
+
+## 計畫差異與鎖定重排
+
+```sh
+node dist/cli.js solve examples/logistics-case.json > /tmp/route-plan.json
+node dist/cli.js replan examples/logistics-case.json /tmp/route-plan.json examples/route-locks.json > /tmp/route-replan.json
+node -e 'console.log(JSON.stringify(require("/tmp/route-replan.json").plan))' > /tmp/route-revised.json
+node dist/cli.js diff examples/logistics-case.json /tmp/route-plan.json /tmp/route-revised.json
+```
+
+`diff` 先用同一個案例驗證兩份計畫，再依停靠點 ID 回報排入狀態、車輛、停靠位置、抵達時間、服務開始和離開時間的變更。已有排程的訂單提供抵達秒數差，全案另報告配送筆數、未排入筆數、車輛使用數、行車及等待秒數差。兩份方案的求解耗時不參與比較。
+
+`replan` 使用同一個案例與一份有效的參考計畫。鎖定檔的 `locks` 各列指定 `vehicleId` 和 `stopIds`。預設只鎖車。`preserveOrder: true` 另外依照 `stopIds` 鎖定相對順序，其他訂單仍可插入其間。所有鎖定的停靠點都必須由參考計畫證明已按指定方式安排。車輛互相衝突、反轉既有順序或鎖定未排入的訂單會回報對應欄位與 ID。鎖定不會凍結抵達時間。
+
+輸出包含實際套用的 `locks` 及完整的 `plan`。近似求解可使用參考計畫作為保底，精確求解則在鎖定條件下證明最佳值。重新規劃可能需要保留未鎖定的中途停靠點，例如直接行車比經過該點更慢的非度量矩陣。
+
+## 多筆移出重排
+
+2-opt、模擬退火與禁忌搜尋可使用選填設定：
+
+```json
+{ "multiRepair": { "iterations": 120, "removeCount": 5, "seed": 42 } }
+```
+
+重排在主搜尋與單筆重排之後執行。每輪用固定種子抽樣移出多筆未鎖定訂單，再從剩餘可行路線重新貪婪插入，包含原本未排入的訂單。只有配送筆數增加或同樣筆數行車時間縮短時才保留方案。若移出後的路線因有向矩陣而失效，該輪會跳過並計入預算。`multiRepair.iterations` 為 0 至 1,000，`removeCount` 為 2 至 30，`seed` 為 32 位元無號整數。結果中的 `solver.multiRepairResult` 列出嘗試次數、可重建次數、改善次數及多排入筆數。
+
+`benchmark cases/large.json` 中，2-opt 搭配多筆重排將排入筆數從 23 提升到 24，總行車時間為 8,885 秒。`batch cases/batch.json` 用相同案例和種子比較加入前後的結果，並分別量測耗時。
+
+## 自動驗收
+
+GitHub Actions 會在 PR 更新及 `main` 更新時，以 Node.js 22 安裝鎖定依賴並執行 `npm test`。測試包含 Draft 2020-12 Schema 驗證。工作流程也會直接執行 CLI 的求解、驗證、CSV 匯出、比較、鎖定重排及唯讀試算指令。

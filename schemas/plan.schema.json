@@ -48,6 +48,33 @@
                 "proposalsTested",
                 "ordersAdded"
               ]
+            },
+            "multiRepairResult": {
+              "type": "object",
+              "required": [
+                "attempts",
+                "feasibleRebuilds",
+                "improvements",
+                "ordersAdded"
+              ],
+              "properties": {
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "feasibleRebuilds": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "improvements": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "ordersAdded": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
             }
           },
           "required": [

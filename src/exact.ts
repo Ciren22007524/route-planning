@@ -1,5 +1,5 @@
 import { InputError, type Problem } from './input.js';
-import { evaluatePrefix, finishRoute, makePlan, type Route, type Plan } from './route.js';
+import { evaluatePrefix, finishRoute, makePlan, satisfiesLocks, type Route, type Plan } from './route.js';
 
 export const exactStopsLimit = 9;
 export const exactVehiclesLimit = 8;
@@ -14,11 +14,14 @@ function enumerateRoutes(problem: Problem, vehicle: number): Map<number, Route> 
     if (!prefix) return;
     const route = finishRoute(problem, vehicle, prefix);
     const previous = best.get(mask);
-    if (route && (!previous || route.travelSeconds < previous.travelSeconds)) best.set(mask, route);
+    if (route && (!previous || route.travelSeconds < previous.travelSeconds) && satisfiesLocks(problem, vehicle, order)) {
+      best.set(mask, route);
+    }
     // A late direct return can become feasible after adding a stop on a non-metric matrix.
     for (let stop = 0; stop < problem.stops.length; stop++) {
       const bit = 1 << stop;
-      if (!(mask & bit)) visit([...order, stop], mask | bit);
+      const lockedVehicle = problem.locks?.vehicleByStop.get(stop);
+      if (!(mask & bit) && (lockedVehicle === undefined || lockedVehicle === vehicle)) visit([...order, stop], mask | bit);
     }
   }
 

@@ -6,6 +6,8 @@ import { parseCase } from '../dist/input.js';
 import { solve } from '../dist/solve.js';
 import { exportCsv } from '../dist/csv.js';
 import { validatePlan } from '../dist/validate.js';
+import { diffPlans } from '../dist/diff.js';
+import { replan } from '../dist/replan.js';
 
 const small = JSON.parse(readFileSync(new URL('../cases/small.json', import.meta.url), 'utf8'));
 const large = JSON.parse(readFileSync(new URL('../cases/large.json', import.meta.url), 'utf8'));
@@ -369,4 +371,85 @@ test('logistics draft projects directed matrix and returns per-shipment validati
   ]);
   assert.equal(done.stdout.includes('not needed'), false);
   assert.deepEqual(validatePlan(parseCase(result.case).problem, result.plan), { valid: true, issues: [] });
+});
+
+test('diff reports dispatch changes by stop and ignores solver timing differences', () => {
+  const baseline = plan(small, { algorithm: 'greedy' });
+  const revised = plan(small, { algorithm: 'exact' });
+  const problem = parseCase(small).problem;
+  const report = diffPlans(problem, baseline, revised);
+  assert.equal(report.totalsDelta.travelSeconds, -18);
+  assert.equal(report.totalsDelta.servedOrders, 0);
+  assert.ok(report.changes.some(change => change.fields.includes('vehicleId')));
+  assert.ok(report.changes.some(change => change.fields.includes('sequence')));
+  assert.ok(report.changes.some(change => change.fields.includes('arrival') &&
+    change.arrivalDeltaSeconds === change.after.arrival - change.before.arrival));
+  assert.deepEqual(diffPlans(problem, baseline, { ...baseline, totals: { ...baseline.totals, solveMilliseconds: 901 } }).changes, []);
+  assert.throws(() => diffPlans(problem, baseline, { ...revised, routes: [] }), /after \$\.routes/);
+
+  const ordinary = plan(large);
+  const repaired = plan(large, large.comparison.at(-1));
+  const assignments = diffPlans(parseCase(large).problem, ordinary, repaired);
+  assert.ok(assignments.changes.some(change => change.fields.includes('assigned') && change.before === null));
+  assert.ok(diffPlans(parseCase(large).problem, repaired, ordinary).changes
+    .some(change => change.fields.includes('unassigned') && change.after === null));
+});
+
+test('replan maintains confirmed vehicles and relative order across all solver modes', () => {
+  const baseline = plan(small, { algorithm: 'greedy' });
+  const [first, second] = baseline.routes;
+  const locked = first.stops.slice(0, 2).map(stop => stop.stopId);
+  const single = second.stops[0].stopId;
+  const request = { locks: [
+    { vehicleId: first.vehicleId, stopIds: locked, preserveOrder: true },
+    { vehicleId: second.vehicleId, stopIds: [single] },
+  ] };
+  const { problem } = parseCase(small);
+  for (const config of small.comparison) {
+    const settings = config.algorithm === 'tabu'
+      ? { ...config, multiRepair: { iterations: 20, removeCount: 3, seed: 7 } }
+      : config;
+    const { locks, plan: result } = replan(problem, settings, baseline, request);
+    checkRoutes(small, result);
+    assert.equal(locks[1].preserveOrder, false);
+    const stops = result.routes[0].stops.map(stop => stop.stopId);
+    assert.deepEqual(stops.filter(stopId => locked.includes(stopId)), locked);
+    assert.ok(result.routes[1].stops.some(stop => stop.stopId === single));
+    assert.ok(result.totals.travelSeconds <= baseline.totals.travelSeconds);
+  }
+  assert.throws(() => replan(problem, small.settings, baseline, {
+    locks: [...request.locks, { vehicleId: second.vehicleId, stopIds: [locked[0]] }],
+  }), /conflicting vehicles/);
+  assert.throws(() => replan(problem, small.settings, baseline, {
+    locks: [{ ...request.locks[0], stopIds: locked.slice().reverse() }],
+  }), /relative order/);
+  assert.throws(() => replan(problem, small.settings, baseline, {
+    locks: [{ vehicleId: second.vehicleId, stopIds: [locked[0]] }],
+  }), /vehicle assignment/);
+});
+
+test('a locked stop can keep a required connector on a directed non-metric route', () => {
+  const input = fixture([{}, {}], [[0, 1, 50], [50, 0, 1], [1, 50, 0]], { latestReturn: 7 });
+  const baseline = plan(input, { algorithm: 'exact' });
+  const { problem, settings } = parseCase(input);
+  const { plan: result } = replan(problem, settings, baseline, { locks: [{ vehicleId: 'V', stopIds: ['1'] }] });
+  assert.deepEqual(result.routes[0].stops.map(stop => stop.stopId), ['1', '2']);
+  checkRoutes(input, result);
+});
+
+test('multi-stop reconstruction is bounded, reproducible, and improves the 24-order fixture', () => {
+  const settings = large.comparison.at(-1);
+  const baseline = plan(large, { algorithm: '2-opt', iterations: settings.iterations });
+  const result = plan(large, settings);
+  assert.equal(baseline.totals.servedOrders, 23);
+  assert.equal(result.totals.servedOrders, 24);
+  assert.equal(result.totals.travelSeconds, 8885);
+  assert.equal(result.solver.multiRepairResult.attempts, 120);
+  assert.equal(result.solver.multiRepairResult.ordersAdded, 1);
+  assert.ok(result.solver.multiRepairResult.feasibleRebuilds <= 120);
+  assert.deepEqual(result.routes, plan(large, settings).routes);
+  checkRoutes(large, result);
+  const invalid = run('solve', { ...large, settings: { ...settings, multiRepair: { ...settings.multiRepair, removeCount: 1 } } });
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /settings\.multiRepair\.removeCount/);
 });

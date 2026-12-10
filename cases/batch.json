@@ -5,6 +5,7 @@
   "comparison": [
     { "algorithm": "greedy" },
     { "algorithm": "2-opt", "iterations": 30 },
+    { "algorithm": "2-opt", "iterations": 30, "multiRepair": { "iterations": 120, "removeCount": 5, "seed": 42 } },
     { "algorithm": "annealing", "iterations": 3000, "seed": 42, "temperature": 300, "cooling": 0.999, "ejectionBudget": 10000 },
     { "algorithm": "tabu", "iterations": 40, "tenure": 6 }
   ]

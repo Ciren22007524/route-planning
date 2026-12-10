@@ -40,6 +40,7 @@
   "then": {
     "properties": {
       "issues": {
+        "type": "array",
         "maxItems": 0
       }
     }
@@ -47,6 +48,7 @@
   "else": {
     "properties": {
       "issues": {
+        "type": "array",
         "minItems": 1
       }
     }

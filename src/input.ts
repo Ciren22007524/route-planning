@@ -7,23 +7,30 @@ export type Stop = {
   windowEnd: number;
   serviceSeconds: number;
 };
+export type RouteLocks = {
+  vehicleByStop: Map<number, number>;
+  groupsByVehicle: Map<number, { stops: number[]; preserveOrder: boolean }[]>;
+};
 export type Problem = {
   depotId: string;
   vehicles: Vehicle[];
   stops: Stop[];
   // Index 0 is the depot. Index i + 1 is stops[i].
   travel: number[][];
+  locks?: RouteLocks;
 };
 
 export const algorithms = ['greedy', '2-opt', 'annealing', 'tabu', 'exact'] as const;
 export type Algorithm = typeof algorithms[number];
 export type DeparturePolicy = 'earliest' | 'minimize-waiting';
+export type MultiRepairSettings = { iterations: number; removeCount: number; seed: number };
+type SearchOptions = { iterations: number; ejectionBudget?: number; multiRepair?: MultiRepairSettings };
 export type Settings = { departurePolicy?: DeparturePolicy } & (
   | { algorithm: 'greedy' }
   | { algorithm: 'exact' }
-  | { algorithm: '2-opt'; iterations: number; ejectionBudget?: number }
-  | { algorithm: 'annealing'; iterations: number; ejectionBudget?: number; seed: number; temperature: number; cooling: number }
-  | { algorithm: 'tabu'; iterations: number; ejectionBudget?: number; tenure: number }
+  | (SearchOptions & { algorithm: '2-opt' })
+  | (SearchOptions & { algorithm: 'annealing'; seed: number; temperature: number; cooling: number })
+  | (SearchOptions & { algorithm: 'tabu'; tenure: number })
 );
 
 export class InputError extends Error {}
@@ -143,13 +150,25 @@ export function parseSettings(value: unknown): Settings {
     fail(path + '.departurePolicy', 'expected earliest or minimize-waiting');
   }
   const departure: { departurePolicy?: DeparturePolicy } = departurePolicy === undefined ? {} : { departurePolicy };
-  if (algorithm === 'greedy' || algorithm === 'exact') return { algorithm, ...departure };
-  const iterations = integer(row.iterations, path + '.iterations', 0, 1_000_000);
-  const ejection = row.ejectionBudget === undefined ? {} : {
-    ejectionBudget: integer(row.ejectionBudget, path + '.ejectionBudget', 0, 1_000_000),
-  };
-  if (algorithm === '2-opt') return { algorithm, iterations, ...departure, ...ejection };
-  if (algorithm === 'tabu') return { algorithm, iterations, ...departure, ...ejection, tenure: integer(row.tenure, path + '.tenure', 1, 1_000_000) };
+  if (algorithm === 'greedy' || algorithm === 'exact') {
+    if (row.multiRepair !== undefined) fail(path + '.multiRepair', 'expected a heuristic improvement algorithm');
+    return { algorithm, ...departure };
+  }
+  const search: SearchOptions = { iterations: integer(row.iterations, path + '.iterations', 0, 1_000_000) };
+  if (row.ejectionBudget !== undefined) {
+    search.ejectionBudget = integer(row.ejectionBudget, path + '.ejectionBudget', 0, 1_000_000);
+  }
+  if (row.multiRepair !== undefined) {
+    const repairPath = path + '.multiRepair';
+    const repair = record(row.multiRepair, repairPath);
+    search.multiRepair = {
+      iterations: integer(repair.iterations, repairPath + '.iterations', 0, 1000),
+      removeCount: integer(repair.removeCount, repairPath + '.removeCount', 2, 30),
+      seed: integer(repair.seed, repairPath + '.seed', 0, 0xffffffff),
+    };
+  }
+  if (algorithm === '2-opt') return { algorithm, ...departure, ...search };
+  if (algorithm === 'tabu') return { algorithm, ...departure, ...search, tenure: integer(row.tenure, path + '.tenure', 1, 1_000_000) };
   const seed = integer(row.seed, path + '.seed', 0, 0xffffffff);
   const { temperature, cooling } = row;
   if (typeof temperature !== 'number' || !Number.isFinite(temperature) || temperature <= 0) {
@@ -158,7 +177,7 @@ export function parseSettings(value: unknown): Settings {
   if (typeof cooling !== 'number' || cooling <= 0 || cooling > 1 || !Number.isFinite(cooling)) {
     fail(path + '.cooling', 'expected a number in (0, 1]');
   }
-  return { algorithm, iterations, ...departure, ...ejection, seed, temperature, cooling };
+  return { algorithm, ...departure, ...search, seed, temperature, cooling };
 }
 
 export function parseCase(value: unknown) {

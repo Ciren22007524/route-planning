@@ -1,7 +1,7 @@
 import type { Problem, Settings } from './input.js';
 import { exact } from './exact.js';
-import { greedy, improve, repair } from './heuristics.js';
-import { minimizeWaiting, unassigned, type Plan } from './route.js';
+import { greedy, improve, repair, rebuild } from './heuristics.js';
+import { comparePlans, minimizeWaiting, unassigned, type Plan } from './route.js';
 
 function shortestFromDepot(travel: number[][], reverse: boolean): number[] {
   const distances = travel.map((_, i) => i === 0 ? 0 : Infinity);
@@ -58,18 +58,20 @@ function omittedStops(problem: Problem, plan: Plan, feasibleStops?: number) {
   });
 }
 
-export function solve(problem: Problem, settings: Settings) {
+export function solve(problem: Problem, settings: Settings, replan?: { seed: Plan; reference: Plan }) {
   const started = performance.now();
   let plan: Plan;
   let feasibleStops: number | undefined;
   let iterations = 0;
   let ejection: { proposalsTested: number; ordersAdded: number } | undefined;
+  let multiRepairResult: ReturnType<typeof rebuild>['stats'] | undefined;
   let terminationReason: string;
   if (settings.algorithm === 'exact') {
     ({ plan, feasibleStops } = exact(problem));
     terminationReason = 'optimal_proven';
   } else {
-    plan = greedy(problem);
+    plan = greedy(problem, replan?.seed);
+    if (replan && comparePlans(replan.reference, plan) < 0) plan = replan.reference;
     terminationReason = 'no_feasible_insertion';
     if (settings.algorithm !== 'greedy') {
       const result = improve(problem, plan, settings);
@@ -82,11 +84,16 @@ export function solve(problem: Problem, settings: Settings) {
       }
     }
   }
+  if ('multiRepair' in settings && settings.multiRepair) {
+    const result = rebuild(problem, plan, settings.multiRepair);
+    plan = result.plan;
+    multiRepairResult = result.stats;
+  }
   if (settings.departurePolicy === 'minimize-waiting') plan = minimizeWaiting(problem, plan);
   const solveMilliseconds = performance.now() - started;
   return {
     depotId: problem.depotId,
-    solver: { ...settings, iterationsExecuted: iterations, terminationReason, ejection },
+    solver: { ...settings, iterationsExecuted: iterations, terminationReason, ejection, multiRepairResult },
     routes: plan.routes.map((route, i) => ({
       vehicleId: problem.vehicles[i].id,
       departure: route.order.length ? route.departure : null,

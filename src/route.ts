@@ -62,7 +62,25 @@ export function finishRoute(problem: Problem, vehicleIndex: number, prefix: Omit
   return { ...prefix, returnTime: lastVisit.departure + travel, travelSeconds: prefix.travelSeconds + travel };
 }
 
+export function satisfiesLocks(problem: Problem, vehicle: number, order: number[]): boolean {
+  if (!problem.locks) return true;
+  for (const stop of order) {
+    const lockedVehicle = problem.locks.vehicleByStop.get(stop);
+    if (lockedVehicle !== undefined && lockedVehicle !== vehicle) return false;
+  }
+  for (const group of problem.locks.groupsByVehicle.get(vehicle) ?? []) {
+    let previous = -1;
+    for (const stop of group.stops) {
+      const position = order.indexOf(stop);
+      if (position < 0 || (group.preserveOrder && position <= previous)) return false;
+      previous = position;
+    }
+  }
+  return true;
+}
+
 export function evaluateRoute(problem: Problem, vehicleIndex: number, order: number[]): Route | null {
+  if (!satisfiesLocks(problem, vehicleIndex, order)) return null;
   const prefix = evaluatePrefix(problem, vehicleIndex, order);
   return prefix && finishRoute(problem, vehicleIndex, prefix);
 }

@@ -6,6 +6,8 @@ import { batch, generate } from './batch.js';
 import { diagnose } from './diagnose.js';
 import { exportCsv } from './csv.js';
 import { planLogistics } from './logistics.js';
+import { diffPlans } from './diff.js';
+import { replan } from './replan.js';
 import { validatePlan } from './validate.js';
 
 const usage = 'Usage: route-planning solve <case.json|->\n' +
@@ -15,7 +17,9 @@ const usage = 'Usage: route-planning solve <case.json|->\n' +
   '       route-planning batch <options.json|->\n' +
   '       route-planning diagnose <case.json|->\n' +
   '       route-planning csv <case.json|-> <plan.json|-> <assigned|unassigned>\n' +
-  '       route-planning logistics-draft <snapshot.json|->';
+  '       route-planning logistics-draft <snapshot.json|->\n' +
+  '       route-planning diff <case.json|-> <before.json|-> <after.json|->\n' +
+  '       route-planning replan <case.json|-> <reference.json|-> <locks.json|->';
 
 function readJson(file: string): unknown {
   let raw: string;
@@ -41,6 +45,15 @@ function main(args: string[]): void {
     return;
   }
   const [command, file, planFile, mode] = args;
+  if (command === 'diff' && args.length === 4 && args.filter(arg => arg === '-').length <= 1) {
+    writeJson(diffPlans(parseProblem(readJson(file)), readJson(planFile), readJson(mode)));
+    return;
+  }
+  if (command === 'replan' && args.length === 4 && args.filter(arg => arg === '-').length <= 1) {
+    const { problem, settings } = parseCase(readJson(file));
+    writeJson(replan(problem, settings, readJson(planFile), readJson(mode)));
+    return;
+  }
   if (command === 'csv' && args.length === 4 && (file !== '-' || planFile !== '-') &&
       (mode === 'assigned' || mode === 'unassigned')) {
     const problem = parseProblem(readJson(file));

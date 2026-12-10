@@ -1,5 +1,5 @@
 import { seededRandom } from './random.js';
-import type { Problem, Settings } from './input.js';
+import type { MultiRepairSettings, Problem, Settings } from './input.js';
 import { comparePlans, emptyRoutes, evaluateRoute, insert, makePlan, unassigned, type Plan, type Route } from './route.js';
 
 type Change = { vehicle: number; order: number[] };
@@ -87,9 +87,9 @@ function bestInsertion(problem: Problem, vehicle: number, route: Route, pending:
   return best;
 }
 
-export function greedy(problem: Problem): Plan {
-  const routes = emptyRoutes(problem);
-  const pending = problem.stops.map((_, index) => index);
+export function greedy(problem: Problem, initial?: Plan): Plan {
+  const routes = initial ? initial.routes.slice() : emptyRoutes(problem);
+  const pending = initial ? unassigned(problem, initial) : problem.stops.map((_, index) => index);
   const cached = routes.map<Insertion | null | undefined>(() => undefined);
   while (pending.length) {
     let best: Insertion | null = null;
@@ -232,4 +232,41 @@ export function repair(problem: Problem, initial: Plan, budget: number) {
     plan = best;
   }
   return { plan, proposals, ordersAdded: plan.served - initial.served };
+}
+
+
+export function rebuild(problem: Problem, initial: Plan, settings: MultiRepairSettings) {
+  const random = seededRandom(settings.seed);
+  let plan = initial;
+  let attempts = 0;
+  let feasibleRebuilds = 0;
+  let improvements = 0;
+  while (attempts < settings.iterations) {
+    const available = plan.routes.flatMap(route => route.order).filter(stop => !problem.locks?.vehicleByStop.has(stop));
+    const count = Math.min(settings.removeCount, available.length);
+    if (count < 2) break;
+    attempts++;
+    // Sample without replacement using the first steps of a Fisher–Yates shuffle.
+    for (let i = 0; i < count; i++) {
+      const selected = i + Math.floor(random() * (available.length - i));
+      [available[i], available[selected]] = [available[selected], available[i]];
+    }
+    const removed = new Set(available.slice(0, count));
+    const routes: Route[] = [];
+    for (const [vehicle, route] of plan.routes.entries()) {
+      const kept = route.order.filter(stop => !removed.has(stop));
+      const reduced = kept.length === route.order.length ? route : evaluateRoute(problem, vehicle, kept);
+      if (!reduced) break;
+      routes.push(reduced);
+    }
+    // Directed shortcuts may invalidate a reduced route.
+    if (routes.length !== plan.routes.length) continue;
+    feasibleRebuilds++;
+    const candidate = greedy(problem, makePlan(routes));
+    if (comparePlans(candidate, plan) < 0) {
+      plan = candidate;
+      improvements++;
+    }
+  }
+  return { plan, stats: { attempts, feasibleRebuilds, improvements, ordersAdded: plan.served - initial.served } };
 }

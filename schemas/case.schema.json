@@ -154,7 +154,8 @@
                 "earliest",
                 "minimize-waiting"
               ]
-            }
+            },
+            "multiRepair": false
           },
           "required": [
             "algorithm"
@@ -171,7 +172,8 @@
                 "earliest",
                 "minimize-waiting"
               ]
-            }
+            },
+            "multiRepair": false
           },
           "required": [
             "algorithm"
@@ -198,6 +200,9 @@
                 "earliest",
                 "minimize-waiting"
               ]
+            },
+            "multiRepair": {
+              "$ref": "#/$defs/settings/$defs/multiRepair"
             }
           },
           "required": [
@@ -240,6 +245,9 @@
                 "earliest",
                 "minimize-waiting"
               ]
+            },
+            "multiRepair": {
+              "$ref": "#/$defs/settings/$defs/multiRepair"
             }
           },
           "required": [
@@ -276,6 +284,9 @@
                 "earliest",
                 "minimize-waiting"
               ]
+            },
+            "multiRepair": {
+              "$ref": "#/$defs/settings/$defs/multiRepair"
             }
           },
           "required": [
@@ -284,7 +295,34 @@
             "tenure"
           ]
         }
-      ]
+      ],
+      "$defs": {
+        "multiRepair": {
+          "type": "object",
+          "required": [
+            "iterations",
+            "removeCount",
+            "seed"
+          ],
+          "properties": {
+            "iterations": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "removeCount": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 30
+            },
+            "seed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          }
+        }
+      }
     }
   }
 }

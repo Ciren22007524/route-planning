@@ -315,6 +315,11 @@
       "temperature": 300,
       "cooling": 0.999,
       "ejectionBudget": 10000
+    },
+    {
+      "algorithm": "2-opt",
+      "iterations": 30,
+      "multiRepair": { "iterations": 120, "removeCount": 5, "seed": 42 }
     }
   ]
 }

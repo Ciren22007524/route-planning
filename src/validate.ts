@@ -1,4 +1,5 @@
-import type { Problem } from './input.js';
+import { InputError, type Problem } from './input.js';
+import type { solve } from './solve.js';
 
 type Issue = { path: string; message: string };
 type Row = Record<string, unknown>;
@@ -139,4 +140,13 @@ export function validatePlan(problem: Problem, value: unknown) {
   const inputTotals = row(root.totals, '$.totals');
   for (const [key, expected] of Object.entries(totals)) equal(inputTotals[key], expected, '$.totals.' + key);
   return { valid: issues.length === 0, issues };
+}
+
+export function readValidatedPlan(problem: Problem, value: unknown, label?: string): ReturnType<typeof solve> {
+  const report = validatePlan(problem, value);
+  if (!report.valid) {
+    const first = report.issues[0];
+    throw new InputError((label ? label + ' ' : '') + first.path + ': ' + first.message);
+  }
+  return value as ReturnType<typeof solve>;
 }
