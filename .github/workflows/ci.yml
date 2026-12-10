@@ -1,0 +1,32 @@
+name: Route planning CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Smoke-test the CLI
+        run: |
+          plan="$RUNNER_TEMP/route-plan.json"
+          node dist/cli.js solve examples/logistics-case.json > "$plan"
+          node dist/cli.js validate examples/logistics-case.json "$plan"
+          node dist/cli.js csv examples/logistics-case.json "$plan" assigned
+          node dist/cli.js diff examples/logistics-case.json examples/logistics-plan.json "$plan"
+          node dist/cli.js replan examples/logistics-case.json "$plan" examples/route-locks.json
+          node dist/cli.js logistics-draft examples/logistics-snapshot.json
