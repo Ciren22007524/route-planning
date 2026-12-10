@@ -1,0 +1,6 @@
+{
+  "locks": [
+    { "vehicleId": "van-1", "stopIds": ["G", "B", "E"], "preserveOrder": true },
+    { "vehicleId": "van-2", "stopIds": ["F"] }
+  ]
+}

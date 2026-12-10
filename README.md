@@ -190,3 +190,29 @@ node dist/cli.js diff examples/logistics-case.json /tmp/route-plan.json /tmp/rou
 ## 自動驗收
 
 GitHub Actions 會在 PR 更新及 `main` 更新時，以 Node.js 22 安裝鎖定依賴並執行 `npm test`。測試包含 Draft 2020-12 Schema 驗證。工作流程也會直接執行 CLI 的求解、驗證、CSV 匯出、比較、鎖定重排及唯讀試算指令。
+
+## 跨版本重排與餘裕報告
+
+```sh
+node dist/cli.js solve cases/small.json > /tmp/route-reference.json
+node dist/cli.js revise cases/small.json examples/revision-next.json /tmp/route-reference.json examples/revision-locks.json > /tmp/route-revision.json
+node -e 'console.log(JSON.stringify(require("/tmp/route-revision.json").plan))' > /tmp/route-revised-plan.json
+node dist/cli.js validate examples/revision-next.json /tmp/route-revised-plan.json
+node dist/cli.js slack examples/revision-next.json /tmp/route-revised-plan.json
+```
+
+`revise` 用舊案例驗證參考計畫，並以新案例的求解設定重新規劃。兩份案例須使用相同配送中心 ID 和相對時間起點，才能比較抵達秒數差。若有 `shipmentId`，以託運單 ID 對應兩個版本，停靠點 ID 可以更名。兩版皆未提供託運單 ID 時才以停靠點 ID 對應。可用 `{"locks":[]}` 處理沒有已確認承諾的異動。
+
+工具先嘗試保留所有仍適用的鎖定。若無法同時維持，按鎖定檔中的順序優先保留有可行計畫的承諾。小型案例可用精確求解判定衝突，大型案例會另外嘗試有限次的換序與插入。輸出的 `commitments` 逐筆列出是否保留，以及釋放原因：
+
+| 原因 | 意義 |
+| --- | --- |
+| `stop_removed` | 新案例已移除此訂單 |
+| `shipment_changed` | 同一停靠點 ID 已對應另一筆託運單，或其中一版缺少託運單 ID |
+| `vehicle_removed` | 鎖定的車輛已離開車隊 |
+| `lock_conflict` | 容量限制或窮舉證明該承諾與已優先保留的鎖定無法同時成立 |
+| `feasibility_unconfirmed` | 有限搜尋未能建立可行計畫，仍可能有解 |
+
+`locks` 列出實際保留的鎖定。`diff` 報告兩案的新增、移除、停靠點改名及排程變動，並搭配 `vehicles` 顯示車隊異動。`plan` 是可單獨驗證的新版試算計畫。已釋放承諾會以一般訂單條件參與試算。
+
+`slack` 先驗證輸入計畫，再列出每台使用車輛還可延幾秒出發、按現在的時刻表返倉後還剩幾秒，以及每站兩種餘裕。**時間窗餘裕**是排定服務開始至本站關窗的時間差。**下游餘裕**是在停靠順序固定、可吸收後續等待時間的條件下，此站服務最多可延後多久，仍能滿足後續時間窗及返倉期限。各站餘裕是單點估算，不能累加。未使用車輛的出車與返倉餘裕回傳 `null`。

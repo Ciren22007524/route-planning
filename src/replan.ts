@@ -3,9 +3,11 @@ import { readValidatedPlan } from './validate.js';
 import { evaluateRoute, makePlan, type Route } from './route.js';
 import { solve } from './solve.js';
 
-function readLocks(problem: Problem, value: unknown) {
+export function readLocks(problem: Problem, value: unknown, allowEmpty = false) {
   const data = record(value, '$');
-  if (!Array.isArray(data.locks) || !data.locks.length) throw new InputError('$.locks: expected a non-empty array');
+  if (!Array.isArray(data.locks) || (!allowEmpty && !data.locks.length)) {
+    throw new InputError('$.locks: expected ' + (allowEmpty ? 'an array' : 'a non-empty array'));
+  }
   const vehicles = new Map(problem.vehicles.map((vehicle, index) => [vehicle.id, index]));
   const stops = new Map(problem.stops.map((stop, index) => [stop.id, index]));
   const rules: RouteLocks = { vehicleByStop: new Map(), groupsByVehicle: new Map() };
@@ -42,8 +44,8 @@ function readLocks(problem: Problem, value: unknown) {
   return { rules, groups, stops };
 }
 
-export function replan(problem: Problem, settings: Settings, original: unknown, value: unknown) {
-  const { rules, groups, stops } = readLocks(problem, value);
+export function readReferenceLocks(problem: Problem, original: unknown, value: unknown, allowEmpty = false) {
+  const { rules, groups, stops } = readLocks(problem, value, allowEmpty);
   const originalPlan = readValidatedPlan(problem, original, 'reference');
   const originalRoutes = new Map(originalPlan.routes.map(route => [route.vehicleId, route]));
   for (const [i, group] of groups.entries()) {
@@ -60,6 +62,12 @@ export function replan(problem: Problem, settings: Settings, original: unknown, 
       previous = position;
     }
   }
+
+  return { rules, groups, stops, originalPlan, originalRoutes };
+}
+
+export function replan(problem: Problem, settings: Settings, original: unknown, value: unknown) {
+  const { rules, groups, stops, originalRoutes } = readReferenceLocks(problem, original, value);
 
   const constrained = { ...problem, locks: rules };
   const routes = problem.vehicles.map((vehicle, index) => {

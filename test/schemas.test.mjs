@@ -17,12 +17,14 @@ test('draft 2020-12 schemas validate committed examples and generated plans', ()
   function check(name, value) {
     assert.ok(validator.validate(name, value), validator.errorsText());
   }
-  for (const path of ['cases/small.json', 'cases/large.json', 'examples/logistics-case.json', 'examples/diagnose-case.json']) {
+  for (const path of ['cases/small.json', 'cases/large.json', 'examples/logistics-case.json', 'examples/diagnose-case.json', 'examples/revision-next.json']) {
     check('case', json(path));
   }
   for (const path of ['cases/batch.json', 'cases/batch-120.json']) check('batch-options', json(path));
   check('plan', json('examples/logistics-plan.json'));
   check('route-locks', json('examples/route-locks.json'));
+  check('route-locks', json('examples/revision-locks.json'));
+  check('route-locks', { locks: [] });
   check('validation', { valid: true, issues: [] });
   check('validation', { valid: false, issues: [{ path: '$.routes', message: 'missing vehicle' }] });
   const input = json('cases/large.json');

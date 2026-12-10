@@ -30,3 +30,11 @@ jobs:
           node dist/cli.js diff examples/logistics-case.json examples/logistics-plan.json "$plan"
           node dist/cli.js replan examples/logistics-case.json "$plan" examples/route-locks.json
           node dist/cli.js logistics-draft examples/logistics-snapshot.json
+          reference="$RUNNER_TEMP/route-reference.json"
+          revision="$RUNNER_TEMP/route-revision.json"
+          revised="$RUNNER_TEMP/route-revised-plan.json"
+          node dist/cli.js solve cases/small.json > "$reference"
+          node dist/cli.js revise cases/small.json examples/revision-next.json "$reference" examples/revision-locks.json > "$revision"
+          node -e 'console.log(JSON.stringify(require(process.argv[1]).plan))' "$revision" > "$revised"
+          node dist/cli.js validate examples/revision-next.json "$revised"
+          node dist/cli.js slack examples/revision-next.json "$revised"

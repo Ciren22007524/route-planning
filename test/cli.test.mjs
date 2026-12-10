@@ -8,6 +8,8 @@ import { exportCsv } from '../dist/csv.js';
 import { validatePlan } from '../dist/validate.js';
 import { diffPlans } from '../dist/diff.js';
 import { replan } from '../dist/replan.js';
+import { revise } from '../dist/revise.js';
+import { reportSlack } from '../dist/slack.js';
 
 const small = JSON.parse(readFileSync(new URL('../cases/small.json', import.meta.url), 'utf8'));
 const large = JSON.parse(readFileSync(new URL('../cases/large.json', import.meta.url), 'utf8'));
@@ -452,4 +454,107 @@ test('multi-stop reconstruction is bounded, reproducible, and improves the 24-or
   const invalid = run('solve', { ...large, settings: { ...settings, multiRepair: { ...settings.multiRepair, removeCount: 1 } } });
   assert.equal(invalid.status, 2);
   assert.match(invalid.stderr, /settings\.multiRepair\.removeCount/);
+});
+
+test('revise keeps surviving commitments across new orders, cancellations and vehicle replacement', () => {
+  const baseline = plan(small);
+  const locks = JSON.parse(readFileSync(new URL('../examples/revision-locks.json', import.meta.url), 'utf8'));
+  const next = JSON.parse(readFileSync(new URL('../examples/revision-next.json', import.meta.url), 'utf8'));
+  const current = parseCase(next);
+  const result = revise(parseCase(small).problem, current.problem, current.settings, baseline, locks);
+
+  assert.deepEqual(result.vehicles, { added: ['van-3'], removed: ['van-2'] });
+  assert.deepEqual(result.commitments.map(item => [item.stopId, item.status, item.reason]), [
+    ['G', 'kept', undefined], ['B', 'kept', undefined], ['E', 'released', 'stop_removed'], ['F', 'released', 'vehicle_removed'],
+  ]);
+  assert.deepEqual(result.locks, [{ vehicleId: 'van-1', stopIds: ['G', 'B-relabel'], preserveOrder: true }]);
+  const van = result.plan.routes.find(route => route.vehicleId === 'van-1').stops.map(stop => stop.stopId);
+  assert.ok(van.indexOf('G') < van.indexOf('B-relabel'));
+  assert.ok(result.diff.changes.find(change => change.stopId === 'H').fields.includes('added'));
+  assert.ok(result.diff.changes.find(change => change.stopId === 'E').fields.includes('removed'));
+  assert.equal(result.diff.changes.find(change => change.stopId === 'B-relabel').previousStopId, 'B');
+  assert.equal(result.plan.totals.servedOrders, 6);
+  checkRoutes(next, result.plan);
+});
+
+test('revise reports proven conflicts and does not transfer a lock to a replacement shipment', () => {
+  const original = fixture([{ shipmentId: 'old-A' }, {}], [[0, 0, 0], [0, 0, 1], [0, 2, 0]]);
+  const previous = parseCase(original).problem;
+  const baseline = plan(original, { algorithm: 'exact' });
+  assert.deepEqual(baseline.routes[0].stops.map(stop => stop.stopId), ['1', '2']);
+  const next = structuredClone(original);
+  next.stops[0].windowStart = 10;
+  next.stops[1].windowEnd = 0;
+  const locks = { locks: [{ vehicleId: 'V', stopIds: ['1', '2'], preserveOrder: true }] };
+  let current = parseCase(next);
+  const conflict = revise(previous, current.problem, current.settings, baseline, locks);
+  assert.equal(conflict.commitments[0].status, 'kept');
+  assert.equal(conflict.commitments[1].reason, 'lock_conflict');
+  assert.deepEqual(conflict.plan.routes[0].stops.map(stop => stop.stopId), ['2', '1']);
+
+  next.stops[0].shipmentId = 'new-A';
+  current = parseCase(next);
+  const changed = revise(previous, current.problem, current.settings, baseline, locks);
+  assert.equal(changed.commitments[0].reason, 'shipment_changed');
+  assert.deepEqual(changed.diff.changes.filter(change => change.stopId === '1').map(change => change.fields[0]), ['removed', 'added']);
+});
+
+test('revise can prove a changed directed route feasible by adding a new connector', () => {
+  const original = fixture([{}], [[0, 1], [1, 0]]);
+  const next = fixture([{}, {}], [[0, 50, 1], [1, 0, 50], [50, 1, 0]]);
+  const current = parseCase(next);
+  const result = revise(parseCase(original).problem, current.problem, current.settings, plan(original), {
+    locks: [{ vehicleId: 'V', stopIds: ['1'] }],
+  });
+  assert.equal(result.commitments[0].status, 'kept');
+  assert.deepEqual(result.plan.routes[0].stops.map(stop => stop.stopId), ['2', '1']);
+  checkRoutes(next, result.plan);
+});
+
+test('slack distinguishes local window margin from downstream and return constraints', () => {
+  const input = fixture([{ windowStart: 8 }, { windowStart: 15, windowEnd: 15 }],
+    [[0, 3, 12], [12, 0, 5], [4, 11, 0]], { latestReturn: 25 });
+  input.vehicles.push({ ...input.vehicles[0], id: 'unused', capacityGrams: 0 });
+  const { problem } = parseCase(input);
+  const result = plan(input, { algorithm: 'exact' });
+  const report = reportSlack(problem, result);
+  assert.equal(report.routes[0].departureSlackSeconds, 5);
+  assert.equal(report.routes[0].returnSlackSeconds, 4);
+  assert.deepEqual(report.routes[0].stops.map(stop => [stop.windowSlackSeconds, stop.downstreamSlackSeconds]), [[12, 0], [0, 0]]);
+  assert.deepEqual(report.routes[1], { vehicleId: 'unused', departureSlackSeconds: null, returnSlackSeconds: null, stops: [] });
+  assert.equal(report.totals.stopsWithZeroDownstreamSlack, 2);
+  const edited = structuredClone(result);
+  edited.routes[0].returnTime = 99;
+  assert.throws(() => reportSlack(problem, edited), /returnTime/);
+});
+
+test('slack identifies a route pinned by the return deadline after the final service', () => {
+  const input = fixture([{}], [[0, 3], [4, 0]], { latestReturn: 9 });
+  const { problem } = parseCase(input);
+  const report = reportSlack(problem, plan(input));
+  assert.equal(report.routes[0].stops[0].windowSlackSeconds, 17);
+  assert.equal(report.routes[0].stops[0].downstreamSlackSeconds, 0);
+  assert.equal(report.totals.routesWithZeroDepartureSlack, 1);
+  assert.equal(report.totals.routesWithZeroReturnSlack, 1);
+});
+
+test('large revisions try alternative orders and label unconfirmed release explicitly', () => {
+  const original = fixture([{}, {}], [[0, 0, 0], [0, 0, 1], [0, 2, 0]]);
+  const previous = parseCase(original).problem;
+  const baseline = plan(original, { algorithm: 'exact' });
+  const next = fixture(Array.from({ length: 10 }, (_, i) => i >= 2 ? { weightGrams: 2000 } : {}),
+    Array.from({ length: 11 }, (_, from) => Array.from({ length: 11 }, (_, to) =>
+      from < 3 && to < 3 ? original.matrix.seconds[from][to] : 1)));
+  next.stops[0].windowStart = 10;
+  next.stops[1].windowEnd = 0;
+  const locks = { locks: [{ vehicleId: 'V', stopIds: ['1', '2'] }] };
+  const current = parseCase(next);
+  const swapped = revise(previous, current.problem, current.settings, baseline, locks);
+  assert.ok(swapped.commitments.every(item => item.status === 'kept'));
+  assert.deepEqual(swapped.plan.routes[0].stops.map(stop => stop.stopId), ['2', '1']);
+
+  next.matrix.seconds[0][2] = 5;
+  const blocked = parseCase(next);
+  const report = revise(previous, blocked.problem, blocked.settings, baseline, locks);
+  assert.equal(report.commitments[1].reason, 'feasibility_unconfirmed');
 });

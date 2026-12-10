@@ -8,6 +8,8 @@ import { exportCsv } from './csv.js';
 import { planLogistics } from './logistics.js';
 import { diffPlans } from './diff.js';
 import { replan } from './replan.js';
+import { revise } from './revise.js';
+import { reportSlack } from './slack.js';
 import { validatePlan } from './validate.js';
 
 const usage = 'Usage: route-planning solve <case.json|->\n' +
@@ -19,7 +21,9 @@ const usage = 'Usage: route-planning solve <case.json|->\n' +
   '       route-planning csv <case.json|-> <plan.json|-> <assigned|unassigned>\n' +
   '       route-planning logistics-draft <snapshot.json|->\n' +
   '       route-planning diff <case.json|-> <before.json|-> <after.json|->\n' +
-  '       route-planning replan <case.json|-> <reference.json|-> <locks.json|->';
+  '       route-planning replan <case.json|-> <reference.json|-> <locks.json|->\n' +
+  '       route-planning revise <previous-case.json|-> <next-case.json|-> <reference.json|-> <locks.json|->\n' +
+  '       route-planning slack <case.json|-> <plan.json|->';
 
 function readJson(file: string): unknown {
   let raw: string;
@@ -44,7 +48,17 @@ function main(args: string[]): void {
     process.stdout.write(usage + '\n');
     return;
   }
-  const [command, file, planFile, mode] = args;
+  const [command, file, planFile, mode, locksFile] = args;
+  if (command === 'revise' && args.length === 5 && args.filter(arg => arg === '-').length <= 1) {
+    const previous = parseProblem(readJson(file));
+    const { problem, settings } = parseCase(readJson(planFile));
+    writeJson(revise(previous, problem, settings, readJson(mode), readJson(locksFile)));
+    return;
+  }
+  if (command === 'slack' && args.length === 3 && (file !== '-' || planFile !== '-')) {
+    writeJson(reportSlack(parseProblem(readJson(file)), readJson(planFile)));
+    return;
+  }
   if (command === 'diff' && args.length === 4 && args.filter(arg => arg === '-').length <= 1) {
     writeJson(diffPlans(parseProblem(readJson(file)), readJson(planFile), readJson(mode)));
     return;

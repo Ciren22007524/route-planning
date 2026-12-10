@@ -1,4 +1,4 @@
-import type { Problem } from './input.js';
+import type { Problem, Stop } from './input.js';
 import type { solve } from './solve.js';
 import { readValidatedPlan } from './validate.js';
 
@@ -17,12 +17,22 @@ function visits(plan: Plan) {
 export function diffPlans(problem: Problem, original: unknown, revised: unknown) {
   const before = readValidatedPlan(problem, original, 'before');
   const after = readValidatedPlan(problem, revised, 'after');
+  return comparePlanVersions(problem.stops.map(stop => ({ previous: stop, current: stop })), before, after);
+}
+
+export function comparePlanVersions(
+  orders: { previous?: Stop; current?: Stop }[], before: Plan, after: Plan,
+) {
   const oldVisits = visits(before);
   const newVisits = visits(after);
-  const changes = problem.stops.flatMap(stop => {
-    const from = oldVisits.get(stop.id) ?? null;
-    const to = newVisits.get(stop.id) ?? null;
-    const fields = [];
+  const changes = orders.flatMap(({ previous, current }) => {
+    const stop = current ?? previous!;
+    const from = previous ? oldVisits.get(previous.id) ?? null : null;
+    const to = current ? newVisits.get(current.id) ?? null : null;
+    const fields: string[] = [];
+    if (!previous) fields.push('added');
+    else if (!current) fields.push('removed');
+    else if (previous.id !== current.id) fields.push('stopId');
     if (from && to) {
       for (const field of ['vehicleId', 'sequence', 'arrival', 'serviceStart', 'departure'] as const) {
         if (from[field] !== to[field]) fields.push(field);
@@ -32,6 +42,7 @@ export function diffPlans(problem: Problem, original: unknown, revised: unknown)
     }
     return fields.length ? [{
       stopId: stop.id, shipmentId: stop.shipmentId, fields, before: from, after: to,
+      ...(previous && current && previous.id !== current.id ? { previousStopId: previous.id } : {}),
       arrivalDeltaSeconds: from && to ? to.arrival - from.arrival : null,
     }] : [];
   });

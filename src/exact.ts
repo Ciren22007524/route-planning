@@ -29,7 +29,7 @@ function enumerateRoutes(problem: Problem, vehicle: number): Map<number, Route> 
   return best;
 }
 
-export function exact(problem: Problem): { plan: Plan; feasibleStops: number } {
+export function findExact(problem: Problem): { plan: Plan; feasibleStops: number } | null {
   if (problem.stops.length > exactStopsLimit || problem.vehicles.length > exactVehiclesLimit) {
     throw new InputError('$.settings.algorithm: exact supports at most ' + exactStopsLimit +
       ' stops and ' + exactVehiclesLimit + ' vehicles');
@@ -59,11 +59,17 @@ export function exact(problem: Problem): { plan: Plan; feasibleStops: number } {
     assignments = next;
   }
 
-  let best: Assignment = { routes: [], travel: Infinity, served: -1 };
+  let best: Assignment | undefined;
   for (const candidate of assignments.values()) {
-    if (candidate.served > best.served || (candidate.served === best.served && candidate.travel < best.travel)) {
+    if (!best || candidate.served > best.served || (candidate.served === best.served && candidate.travel < best.travel)) {
       best = candidate;
     }
   }
-  return { plan: makePlan(best.routes), feasibleStops };
+  return best ? { plan: makePlan(best.routes), feasibleStops } : null;
+}
+
+export function exact(problem: Problem): { plan: Plan; feasibleStops: number } {
+  const result = findExact(problem);
+  if (!result) throw new InputError('no feasible plan satisfies the route locks');
+  return result;
 }
