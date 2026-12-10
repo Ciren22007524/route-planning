@@ -1,6 +1,6 @@
 import { seededRandom } from './random.js';
 import type { Problem, Settings } from './input.js';
-import { comparePlans, emptyRoutes, evaluateRoute, insert, makePlan, unassigned, type Plan } from './route.js';
+import { comparePlans, emptyRoutes, evaluateRoute, insert, makePlan, unassigned, type Plan, type Route } from './route.js';
 
 type Change = { vehicle: number; order: number[] };
 type Move = Change[];
@@ -70,22 +70,48 @@ function* moves(plan: Plan, pending: number[]): Generator<Move> {
   }
 }
 
+type Insertion = { stop: number; route: Route; travelDelta: number };
+
+function bestInsertion(problem: Problem, vehicle: number, route: Route, pending: number[]): Insertion | null {
+  const available = problem.vehicles[vehicle].capacityGrams - route.loadGrams;
+  let best: Insertion | null = null;
+  for (const stop of pending) {
+    if (problem.stops[stop].weightGrams > available) continue;
+    for (let at = 0; at <= route.order.length; at++) {
+      const candidate = evaluateRoute(problem, vehicle, insert(route.order, at, stop));
+      if (!candidate) continue;
+      const travelDelta = candidate.travelSeconds - route.travelSeconds;
+      if (!best || travelDelta < best.travelDelta) best = { stop, route: candidate, travelDelta };
+    }
+  }
+  return best;
+}
+
 export function greedy(problem: Problem): Plan {
-  let plan = makePlan(emptyRoutes(problem));
-  let pending = unassigned(problem, plan);
-  while (pending.length > 0) {
-    let next: Plan | null = null;
-    for (let vehicle = 0; vehicle < plan.routes.length; vehicle++) {
-      for (const move of insertions(plan, pending, vehicle)) {
-        const candidate = applyMove(problem, plan, move);
-        if (candidate && (!next || comparePlans(candidate, next) < 0)) next = candidate;
+  const routes = emptyRoutes(problem);
+  const pending = problem.stops.map((_, index) => index);
+  const cached = routes.map<Insertion | null | undefined>(() => undefined);
+  while (pending.length) {
+    let best: Insertion | null = null;
+    let chosen = -1;
+    for (const [vehicle, route] of routes.entries()) {
+      if (cached[vehicle] === undefined) cached[vehicle] = bestInsertion(problem, vehicle, route, pending);
+      const candidate = cached[vehicle];
+      if (candidate && (!best || candidate.travelDelta < best.travelDelta)) {
+        best = candidate;
+        chosen = vehicle;
       }
     }
-    if (!next) break;
-    plan = next;
-    pending = unassigned(problem, plan);
+    if (!best) break;
+
+    routes[chosen] = best.route;
+    pending.splice(pending.indexOf(best.stop), 1);
+    // On other routes, a winning insertion stays valid unless its stop just left the pool.
+    for (const [vehicle, candidate] of cached.entries()) {
+      if (vehicle === chosen || candidate?.stop === best.stop) cached[vehicle] = undefined;
+    }
   }
-  return plan;
+  return makePlan(routes);
 }
 
 type ImprovementSettings = Exclude<Settings, { algorithm: 'greedy' | 'exact' }>;

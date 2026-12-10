@@ -102,3 +102,60 @@ node dist/cli.js validate examples/logistics-case.json /tmp/logistics-plan.json
 也可直接檢查隨附的 `examples/logistics-plan.json`。驗證器依原案例獨立核對訂單是否恰好出現一次、託運單對應、車輛載重、各段有向行車時間、時間窗、返倉期限與統計。合法計畫回傳 `{"valid":true,"issues":[]}`，結束碼為 0。違反規則的計畫回傳 `valid: false` 和逐項 `path`、`message`，結束碼為 1。驗證涵蓋計畫的可行性與統計一致性。最佳值證明由 `exact` 提供。
 
 `schemas/` 內的 JSON Schema 採 Draft 2020-12，涵蓋案例、規劃結果、驗證結果與批次選項。使用外部驗證器時，請一起註冊各 schema，讓它可解析跨檔案參照。呼叫 `solve` 須提供 `settings`，呼叫 `benchmark` 須提供 `comparison`。矩陣大小與節點集合是否一致、ID 是否唯一，以及時間區間是否合法，均由 CLI 檢查。
+
+## 未排入診斷與情境試算
+
+```sh
+node dist/cli.js diagnose examples/diagnose-case.json
+```
+
+`diagnose` 使用同一案例的 `settings` 求解基準與每個情境。各情境都從基準獨立開始，最多 50 組。每組需有唯一的 `name` 與下列其中一種變更。
+
+| `type` | 欄位 |
+| --- | --- |
+| `add_vehicle` | `vehicle` 提供完整的車輛 ID、容量和班次 |
+| `extend_shift` | `vehicleId` 與增加的返倉秒數 `seconds` |
+| `widen_window` | `stopId`、`windowStart` 與 `windowEnd`，至少放寬一側 |
+
+輸出包含排入率、相對基準的排入筆數差，以及個別新增排入或改為未排入的停靠點。案例沒有停靠點時，排入率為 `null`。未排入原因標記 `proven_infeasible` 或 `observed_in_run`。情境差異直接呈現該次求解的結果。近似求解未必能證明放寬限制後的最大排入率。
+
+## 配送清單 CSV
+
+```sh
+node dist/cli.js solve examples/logistics-case.json > /tmp/route-plan.json
+node dist/cli.js csv examples/logistics-case.json /tmp/route-plan.json assigned > /tmp/assigned.csv
+node dist/cli.js csv examples/logistics-case.json /tmp/route-plan.json unassigned > /tmp/unassigned.csv
+```
+
+匯出前會用原案例驗證計畫。配送清單依車輛與停靠順序列出託運單 ID、抵達、服務開始、離開、單站重量與全車出倉載重。未排入清單含停靠點、託運單 ID、原因代碼與訊息。使用 UTF-8 和 CRLF。可能被試算表解讀為公式的文字欄位會加上前置單引號。
+
+## Logistics-Service 唯讀試算
+
+```sh
+node dist/cli.js logistics-draft examples/logistics-snapshot.json > /tmp/logistics-draft.json
+node -e 'const d=require("/tmp/logistics-draft.json"); console.log(JSON.stringify(d.case))' > /tmp/logistics-input.json
+node -e 'const d=require("/tmp/logistics-draft.json"); console.log(JSON.stringify(d.plan))' > /tmp/logistics-routes.json
+node dist/cli.js validate /tmp/logistics-input.json /tmp/logistics-routes.json
+```
+
+`shipments` 接受 Logistics-Service 已匯出的 JSON 託運單列，讀取 `id`、`status`、`service_type`。呼叫端為每次試算明確提供 `eligibility.statuses` 和 `eligibility.serviceTypes`，以及 `depot`、`vehicles`、`matrix` 和 `settings`。範例的資格條件僅供合成案例使用。
+
+`planningByShipmentId` 依託運單 ID 提供整數公克重量、相對案例起點的有效配送時間窗及服務秒數。矩陣以配送中心 ID 和託運單 ID 定位，必須包含配送中心。具備可用矩陣節點及完整規劃欄位的合資格訂單才能進入試算。CLI 逐筆回報排除原因，並將矩陣依接納的訂單投影。`preferred_time_slot` 和 `scheduled_pickup_at` 保留其原有業務語意，必須提供明確的規劃時間窗。
+
+輸出包含 `draft: true`、介接排除清單 `rejected`、可獨立重跑的 `case`，以及可由 `validate` 核對的 `plan`。正式介接仍需確定資格、車隊與配送中心來源及發佈流程。此指令讀取本機 JSON 檔或 stdin，無需服務憑證。
+
+## 大型案例效能
+
+```sh
+node dist/cli.js batch cases/batch-120.json
+```
+
+這組測試包含三個 120 筆訂單的合成案例，每種設定每案量測五次。貪婪插入會保留各車先前算出的最佳候選。路線改變或該候選的訂單已排入時，才重新掃描對應車輛。候選順序及同分決策沿用原有規則。
+
+| 演算法 | 排入筆數 | 行車秒數 | 優化前／後耗時中位數 |
+| --- | ---: | ---: | ---: |
+| 貪婪 | 346／360 | 44590 | 80.9／7.3 毫秒 |
+| 2-opt | 347／360 | 42293 | 166.2／100.0 毫秒 |
+| 模擬退火 | 346／360 | 44590 | 103.2／32.6 毫秒 |
+
+表內耗時為同一工作區的單次批次比較，實際耗時依環境而異。

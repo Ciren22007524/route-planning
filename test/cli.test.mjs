@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parseCase } from '../dist/input.js';
 import { solve } from '../dist/solve.js';
+import { exportCsv } from '../dist/csv.js';
+import { validatePlan } from '../dist/validate.js';
 
 const small = JSON.parse(readFileSync(new URL('../cases/small.json', import.meta.url), 'utf8'));
 const large = JSON.parse(readFileSync(new URL('../cases/large.json', import.meta.url), 'utf8'));
@@ -311,4 +313,60 @@ test('waiting reduction is capped by the latest feasible departure for the route
   assert.equal(late.routes[0].stops[0].serviceStart, 12);
   assert.equal(late.routes[0].stops[1].serviceStart, 20);
   assert.equal(late.routes[0].returnTime, early.routes[0].returnTime);
+});
+
+test('diagnose evaluates independent scenarios and distinguishes proof from observation', () => {
+  const input = JSON.parse(readFileSync(new URL('../examples/diagnose-case.json', import.meta.url), 'utf8'));
+  const done = run('diagnose', input);
+  assert.equal(done.status, 0, done.stderr);
+  const report = JSON.parse(done.stdout);
+  assert.equal(report.baseline.servedRate, 0);
+  assert.deepEqual(report.baseline.unassigned.map(item => item.reason), [
+    'shift_return_unreachable', 'time_window_unreachable', 'exceeds_vehicle_capacity',
+  ]);
+  assert.ok(report.baseline.unassigned.every(item => item.evidence === 'proven_infeasible'));
+  assert.deepEqual(report.scenarios.map(item => item.newlyAssigned), [['C'], ['A'], ['B']]);
+  assert.ok(report.scenarios.every(item => item.servedOrdersDelta === 1 && item.newlyUnassigned.length === 0));
+
+  const observed = structuredClone(large);
+  observed.scenarios = [{ name: 'extra time', type: 'extend_shift', vehicleId: 'van-1', seconds: 30 }];
+  const trial = run('diagnose', observed);
+  assert.equal(trial.status, 0, trial.stderr);
+  assert.equal(JSON.parse(trial.stdout).baseline.unassigned[0].evidence, 'observed_in_run');
+  input.scenarios[2].windowStart = 1;
+  assert.match(run('diagnose', input).stderr, /scenarios\[2\]\.windowStart/);
+});
+
+test('csv validates plans and protects spreadsheet cells in both export modes', () => {
+  const input = fixture([
+    { shipmentId: '=SUM(1,2)"' },
+    { shipmentId: '@unassigned', weightGrams: 2000 },
+  ], [[0, 1, 1], [1, 0, 1], [1, 1, 0]]);
+  const { problem } = parseCase(input);
+  const result = plan(input);
+  const csv = exportCsv(problem, result, 'assigned');
+  assert.match(csv, /"'=SUM\(1,2\)"""/);
+  assert.match(csv, /,1,3,500,500\r\n$/);
+  assert.match(exportCsv(problem, result, 'unassigned'), /"'@unassigned","exceeds_vehicle_capacity"/);
+  result.totals.travelSeconds = 10;
+  assert.throws(() => exportCsv(problem, result, 'assigned'), /totals\.travelSeconds/);
+});
+
+test('logistics draft projects directed matrix and returns per-shipment validation issues', () => {
+  const input = JSON.parse(readFileSync(new URL('../examples/logistics-snapshot.json', import.meta.url), 'utf8'));
+  input.shipments[0].recipient = { name: 'not needed', address: 'not needed' };
+  input.planningByShipmentId['shipment-demo-043'].windowEnd = 100;
+  input.shipments.push({ id: 'shipment-extra', status: 'READY_TO_SHIP', service_type: 'HOME_DELIVERY', scheduled_pickup_at: '2026-12-10T12:00:00+08:00' });
+  const done = run('logistics-draft', input);
+  assert.equal(done.status, 0, done.stderr);
+  const result = JSON.parse(done.stdout);
+  assert.equal(result.draft, true);
+  assert.deepEqual(result.case.matrix.seconds, [[0, 480], [540, 0]]);
+  assert.equal(result.plan.totals.travelSeconds, 1020);
+  assert.equal(result.plan.routes[0].stops[0].shipmentId, 'shipment-demo-012');
+  assert.deepEqual(result.rejected.map(item => item.issues.map(issue => issue.field)), [
+    ['weightGrams', 'windowEnd'], ['status'], ['weightGrams', 'windowStart', 'windowEnd', 'serviceSeconds', 'matrix'],
+  ]);
+  assert.equal(done.stdout.includes('not needed'), false);
+  assert.deepEqual(validatePlan(parseCase(result.case).problem, result.plan), { valid: true, issues: [] });
 });

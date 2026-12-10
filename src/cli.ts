@@ -3,13 +3,19 @@ import { readFileSync } from 'node:fs';
 import { InputError, parseCase, parseComparison, parseProblem } from './input.js';
 import { benchmark, solve } from './solve.js';
 import { batch, generate } from './batch.js';
+import { diagnose } from './diagnose.js';
+import { exportCsv } from './csv.js';
+import { planLogistics } from './logistics.js';
 import { validatePlan } from './validate.js';
 
 const usage = 'Usage: route-planning solve <case.json|->\n' +
   '       route-planning benchmark <case.json|->\n' +
   '       route-planning validate <case.json|-> <plan.json|->\n' +
   '       route-planning generate <options.json|->\n' +
-  '       route-planning batch <options.json|->';
+  '       route-planning batch <options.json|->\n' +
+  '       route-planning diagnose <case.json|->\n' +
+  '       route-planning csv <case.json|-> <plan.json|-> <assigned|unassigned>\n' +
+  '       route-planning logistics-draft <snapshot.json|->';
 
 function readJson(file: string): unknown {
   let raw: string;
@@ -34,17 +40,31 @@ function main(args: string[]): void {
     process.stdout.write(usage + '\n');
     return;
   }
-  const [command, file, planFile] = args;
+  const [command, file, planFile, mode] = args;
+  if (command === 'csv' && args.length === 4 && (file !== '-' || planFile !== '-') &&
+      (mode === 'assigned' || mode === 'unassigned')) {
+    const problem = parseProblem(readJson(file));
+    process.stdout.write(exportCsv(problem, readJson(planFile), mode));
+    return;
+  }
   if (command === 'validate' && args.length === 3 && (file !== '-' || planFile !== '-')) {
     const report = validatePlan(parseProblem(readJson(file)), readJson(planFile));
     writeJson(report);
     if (!report.valid) process.exitCode = 1;
     return;
   }
-  if (args.length !== 2 || !['solve', 'benchmark', 'generate', 'batch'].includes(command)) throw new InputError(usage);
+  if (args.length !== 2 || !['solve', 'benchmark', 'generate', 'batch', 'diagnose', 'logistics-draft'].includes(command)) throw new InputError(usage);
   const input = readJson(file);
   if (command === 'generate' || command === 'batch') {
     writeJson(command === 'generate' ? generate(input) : batch(input));
+    return;
+  }
+  if (command === 'diagnose') {
+    writeJson(diagnose(input));
+    return;
+  }
+  if (command === 'logistics-draft') {
+    writeJson(planLogistics(input));
     return;
   }
   if (command === 'solve') {
