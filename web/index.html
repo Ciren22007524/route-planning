@@ -71,6 +71,7 @@
       <div id="workspace-actions" class="workspace-actions" hidden>
         <nav class="view-nav" aria-label="工作台檢視">
           <button id="view-timeline" class="tab" type="button" aria-pressed="true">時間軸</button>
+          <button id="view-actuals" class="tab" type="button" aria-pressed="false">實績回顧</button>
           <button id="view-dispatch" class="tab" type="button" aria-pressed="false">出車前複核</button>
         </nav>
         <div class="delivery-actions">
@@ -94,6 +95,18 @@
           <p id="lock-summary" class="hint"></p>
         </div>
         <div id="review-results"></div>
+      </section>
+      <section id="actuals-view" class="panel" aria-label="配送實績回顧" hidden>
+        <header class="panel-title">
+          <div><h2>配送實績回顧</h2><p id="actuals-version"></p></div>
+          <button id="actuals-demo" class="button secondary" type="button">載入實績範例</button>
+        </header>
+        <div class="lock-controls">
+          <label class="field">實績 CSV<input id="actuals-file" type="file" accept=".csv,text/csv" disabled></label>
+          <label id="actuals-run-field" class="field" hidden>回顧批次<select id="actuals-run"></select></label>
+          <p id="actuals-source" class="hint"></p>
+        </div>
+        <div id="actuals-data"></div>
       </section>
     </div>
   </main>

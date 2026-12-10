@@ -302,3 +302,26 @@ ZIP 在 localhost 或 HTTPS 上由瀏覽器產生。鎖定違反會暫停交付�
 在「基準計畫」選擇「開啟交付 ZIP 或版本 JSON」，可將交班檔的原始案例、計畫與鎖定一起載入，直接進入出車前複核。在「兩版計畫」使用「開啟比較版交付檔」，可與另一份已驗證的交付檔比較。也支援以 `record-version` 建立的單獨 `version.json`。
 
 工作台在本機核對版本 ID、計畫可行性與鎖定。若選擇 ZIP，還會確認 `assigned.csv` 及 `unassigned.csv` 與版本計畫完全一致。交付檔的壓縮大小與解壓後總大小各以 32 MiB 為限。核對失敗時，工作台保留先前載入的方案。
+
+## 配送實績回顧
+
+```sh
+node dist/cli.js actuals examples/actual-version.json examples/delivery-actuals.csv
+```
+
+在工作台選擇「實績回顧」並點「載入實績範例」，可以查看兩個合成批次。自己的資料請先開啟交付 ZIP 或 `version.json`，在「交付方案」選取要核對的版本，再匯入實績 CSV。每列 `version_id` 都必須等於所選版本的完整 ID。報告可切換同一版本下的不同 `run_id`。一份 CSV 最多 100 個批次、8 MiB。
+
+CSV 欄位名稱須與下列清單一致，順序可調整。時間欄位使用案例同一時間起點的非負整數秒，未回報的值留白。
+
+```text
+version_id,run_id,record_type,vehicle_id,shipment_id,stop_id,sequence,arrival_seconds,service_start_seconds,departure_seconds,return_seconds,stop_count
+```
+
+| `record_type` | 填寫方式 |
+| --- | --- |
+| `stop` | 使用 `shipment_id` 或 `stop_id` 對應訂單，並提供從 1 開始的實際車輛停靠序號 `sequence`。抵達、服務開始和離開至少填一項。 |
+| `route` | 用車輛 ID 紀錄出車或返倉，至少提供一項。已確認實際停靠總數時，可填 `stop_count` 供最後一段返倉對帳。停靠點欄位留白。 |
+
+報告分別顯示相對計畫的抵達與返倉差值、超過時間窗與班次期限的秒數、服務耗時差、實際換車及缺少紀錄。未知或原先未排入的訂單會列在未對應清單。無足夠紀錄的比較欄位為 `null`。
+
+路段只有在同一台車的相鄰實績停靠點與計畫相符，且兩端時間完整時才計入。從倉庫出發須確認第一站序號，返倉須以 `stop_count` 確認最後一站。路段耗時是上一站離開至當站抵達的實測間隔，包含途中停留。在兩個以上批次偏慢的同向路段會列入反覆偏慢報告。

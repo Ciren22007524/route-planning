@@ -120,3 +120,12 @@ td { overflow-wrap: anywhere; }
 .review-link { border: 0; padding: 0; color: var(--accent); background: transparent; text-decoration: underline; text-underline-offset: 3px; font-weight: 650; text-align: start; overflow-wrap: anywhere; }
 
 .archive-input { background: #f6f5ff; border: 1px solid #e7e3fa; padding: 9px; border-radius: 7px; color: #3e307a; }
+
+.actuals-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; padding: 0 17px 15px; margin: 0; }
+.actuals-metrics div { border: 1px solid var(--border); border-radius: 7px; background: #f8f9fd; padding: 8px 11px; }
+.actuals-metrics dt { color: var(--muted); font-size: 12px; }
+.actuals-metrics dd { margin: 0; font-size: 21px; font-weight: 700; }
+.actuals-metrics .risk { color: var(--risk); }
+.actuals-section { padding: 3px 0 8px; }
+.actuals-section h3 { margin: 0; padding: 8px 17px; font-size: 14px; }
+.actuals-version { overflow-wrap: anywhere; }

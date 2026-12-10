@@ -1,3 +1,5 @@
+import { actualsLimitBytes } from './actual-csv.js';
+import { reviewActuals } from './actuals.js';
 import { buildDelivery, deliveryLimitBytes, openDelivery, openVersion, quickDelay, type DelayKind } from './browser-dispatch.js';
 import { preflight } from './preflight.js';
 import { timeScale, toTimeline, type Plan, type Timeline } from './browser-model.js';
@@ -38,11 +40,13 @@ let focusVehicle = '';
 let focusStop = '';
 let focusSide = 0;
 let generation = 0;
-let workspaceView: 'timeline' | 'dispatch' = 'timeline';
+let workspaceView: 'timeline' | 'dispatch' | 'actuals' = 'timeline';
 let deliverySide = 0;
 let downloading = false;
 let lastDeliveryPlan: Plan | undefined;
 const lockFiles = new WeakMap<Plan, { name: string; locks: unknown }>();
+const versions = new WeakMap<Plan, Awaited<ReturnType<typeof openVersion>>>();
+const actualReports = new WeakMap<Plan, { name: string; report: ReturnType<typeof reviewActuals>; runId: string }>();
 
 function message(text = '', error = false) {
   status.textContent = text;
@@ -310,15 +314,147 @@ function openPending(side: number, stopId: string) {
   }
 }
 
+function renderActuals(target: DispatchTarget) {
+  const version = versions.get(target.plan);
+  const data = actualReports.get(target.plan);
+  const input = control<HTMLInputElement>('actuals-file');
+  const selector = control<HTMLSelectElement>('actuals-run');
+  const versionLabel = control('actuals-version');
+  versionLabel.classList.add('actuals-version');
+  versionLabel.textContent = version ? target.label + ' · 版本 ' + version.id.slice(0, 12) : target.label + ' · 請先開啟交付檔或版本 JSON。';
+  versionLabel.title = version?.id ?? '';
+  input.disabled = !version;
+  control('actuals-run-field').hidden = !data;
+  control('actuals-source').textContent = data ? data.name + ' · ' + data.report.runs.length + ' 個批次' : '';
+  const output = control('actuals-data');
+  output.replaceChildren();
+  if (!data) {
+    output.append(element('p', 'empty', '匯入與已驗證版本相符的 CSV，即可核對停靠與返倉實績。'));
+    return;
+  }
+
+  selector.replaceChildren(...data.report.runs.map(run => {
+    const option = element('option', '', run.runId);
+    option.value = run.runId;
+    return option;
+  }));
+  selector.value = data.runId;
+  const selected = data.report.runs.find(run => run.runId === data.runId)!;
+  const metrics = element('dl', 'actuals-metrics');
+  for (const [label, value] of [
+    ['抵達晚於計畫', selected.totals.arrivalsAfterPlan], ['超過時間窗', selected.totals.lateWindows],
+    ['服務超時', selected.totals.serviceOverruns], ['晚返倉', selected.totals.lateReturns],
+    ['未回報停靠點', selected.totals.missingStops], ['未回報返倉', selected.totals.missingReturns],
+  ] as const) {
+    const item = element('div');
+    item.append(element('dt', '', label), element('dd', value > 0 ? 'risk' : '', number(value)));
+    metrics.append(item);
+  }
+  output.append(metrics);
+
+  const clock = (time: number | null) => time === null ? '—' : seconds(time);
+  const delta = (value: number | null) => value === null ? '—' : difference(value);
+  function section(title: string, headers: string[], rows: string[][], empty: string) {
+    const region = element('section', 'actuals-section');
+    region.append(element('h3', '', title), rows.length ? table(headers, rows) : element('p', 'empty', empty));
+    output.append(region);
+  }
+  section('停靠點實績',
+    ['停靠點／託運單', '計畫 → 實際車輛', '計畫 → 實際抵達', '抵達差（秒）', '計畫 → 實際服務起訖', '服務差（秒）', '時窗逾時（秒）'],
+    selected.stops.map(stop => [
+      stop.stopId + (stop.shipmentId ? ' / ' + stop.shipmentId : ''),
+      stop.vehicleId + ' → ' + (stop.actualVehicleId ?? '—'),
+      clock(stop.plannedArrival) + ' → ' + clock(stop.actualArrival),
+      delta(stop.arrivalDeltaSeconds),
+      clock(stop.plannedServiceStart) + '–' + clock(stop.plannedDeparture) + ' → ' + clock(stop.actualServiceStart) + '–' + clock(stop.actualDeparture),
+      delta(stop.serviceDeltaSeconds), delta(stop.windowLateSeconds),
+    ]), '此版本沒有已排入停靠點。');
+  section('車輛實績', ['車輛', '計畫 → 實際出車', '計畫 → 實際返倉', '返倉差（秒）', '超過返倉期限（秒）'],
+    selected.routes.map(route => [
+      route.vehicleId, clock(route.plannedDeparture) + ' → ' + clock(route.actualDeparture),
+      clock(route.plannedReturn) + ' → ' + clock(route.actualReturn), delta(route.returnDeltaSeconds), delta(route.returnLateSeconds),
+    ]), '此批次沒有路線紀錄。');
+  section('路段耗時', ['車輛', '路段', '計畫耗時（秒）', '實際耗時（秒）', '耗時差（秒）'],
+    selected.legs.map(leg => [leg.vehicleId, leg.fromNodeId + ' → ' + leg.toNodeId,
+      number(leg.plannedSeconds), number(leg.actualSeconds), delta(leg.deltaSeconds)]),
+    '此批次沒有可確認與計畫相同且時間完整的相鄰路段。');
+  section('跨批次反覆偏慢路段', ['路段', '比計畫慢的批次', '可比樣本數', '最多多用（秒）'],
+    data.report.repeatedSlowLegs.map(leg => [leg.fromNodeId + ' → ' + leg.toNodeId,
+      leg.slowerRuns.join('、'), number(leg.samples), number(leg.maxExtraSeconds)]),
+    '沒有在兩個以上批次反覆偏慢的路段。');
+  if (selected.unmatched.length) {
+    section('未對應到計畫的實績', ['CSV 行號', '車輛', '託運單／停靠點', '原因'],
+      selected.unmatched.map(item => [String(item.line), item.vehicleId, item.shipmentId ?? item.stopId ?? '—',
+        item.reason === 'unknown_stop' ? '案例無此訂單' : '訂單未排入此版本']), '');
+  }
+}
+
+async function loadActualsDemo() {
+  const ticket = ++generation;
+  message('正在讀取實績範例…');
+  try {
+    const [versionFile, csvFile] = await Promise.all([fetch('/actuals-demo-version.json'), fetch('/actuals-demo.csv')]);
+    if (!versionFile.ok || !csvFile.ok) throw new InputError('無法讀取實績範例。');
+    const [rawVersion, csv] = await Promise.all([versionFile.json(), csvFile.text()]);
+    const version = await openVersion(rawVersion);
+    const report = reviewActuals(version, csv);
+    if (ticket !== generation) return;
+    baselineCase = { value: version.caseValue, problem: version.problem, name: '配送實績範例' };
+    versions.set(version.plan, version);
+    actualReports.set(version.plan, { name: 'delivery-actuals.csv', report, runId: report.runs[0].runId });
+    workspaceView = 'actuals';
+    applyBaseline(version.plan, '版本 ' + version.id.slice(0, 12));
+    for (const id of ['base-case', 'base-plan', 'actuals-file']) control<HTMLInputElement>(id).value = '';
+  } catch (error) {
+    if (ticket === generation) message(error instanceof Error ? error.message : String(error), true);
+  }
+}
+
+control('view-actuals').addEventListener('click', () => {
+  workspaceView = 'actuals';
+  renderDispatch();
+});
+control('actuals-demo').addEventListener('click', () => void loadActualsDemo());
+control('actuals-run').addEventListener('change', event => {
+  const target = deliveryTargets()[deliverySide];
+  const data = target ? actualReports.get(target.plan) : undefined;
+  if (!target || !data) return;
+  data.runId = (event.target as HTMLSelectElement).value;
+  renderActuals(target);
+});
+control<HTMLInputElement>('actuals-file').addEventListener('change', async event => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  const target = deliveryTargets()[deliverySide];
+  const version = target ? versions.get(target.plan) : undefined;
+  if (!file || !target || !version) return;
+  input.value = '';
+  const ticket = ++generation;
+  try {
+    if (file.size > actualsLimitBytes) throw new InputError('實績 CSV 超過 8 MiB 上限。');
+    const csv = await file.text();
+    if (ticket !== generation) return;
+    const report = reviewActuals(version, csv);
+    actualReports.set(target.plan, { name: file.name, report, runId: report.runs[0].runId });
+    renderDispatch();
+    message('已核對 ' + report.runs.length + ' 個批次的實績。');
+  } catch (error) {
+    if (ticket === generation) message(error instanceof Error ? error.message : String(error), true);
+  }
+});
+
 function renderDispatch() {
   const targets = deliveryTargets();
   if (deliverySide >= targets.length) deliverySide = 0;
   const target = targets[deliverySide];
   const showingReview = workspaceView === 'dispatch' && target !== undefined;
   control('workspace-actions').hidden = !target;
-  control('timeline-view').hidden = showingReview;
+  const showingActuals = workspaceView === 'actuals' && target !== undefined;
+  control('actuals-view').hidden = !showingActuals;
+  control('timeline-view').hidden = showingReview || showingActuals;
   control('dispatch-view').hidden = !showingReview;
-  control('view-timeline').setAttribute('aria-pressed', String(!showingReview));
+  control('view-timeline').setAttribute('aria-pressed', String(!showingReview && !showingActuals));
+  control('view-actuals').setAttribute('aria-pressed', String(showingActuals));
   control('view-dispatch').setAttribute('aria-pressed', String(showingReview));
   if (lastDeliveryPlan !== target?.plan) {
     control<HTMLInputElement>('dispatch-locks').value = '';
@@ -338,6 +474,7 @@ function renderDispatch() {
   const download = control<HTMLButtonElement>('download-dispatch');
   download.disabled = downloading || report.status === 'blocked';
   download.title = report.status === 'blocked' ? '請先處理出車前複核列出的鎖定違反。' : '';
+  if (showingActuals) renderActuals(target);
   if (!showingReview) return;
 
   control('review-target').textContent = target.label + ' · ' + report.locks.requestedGroups + ' 組鎖定';
@@ -598,6 +735,7 @@ function onArchive(id: string, side: 'baseline' | 'comparison') {
         deliverySide = 1;
         for (const id of ['other-case', 'other-plan']) control<HTMLInputElement>(id).value = '';
       }
+      versions.set(plan, version);
       if (Array.isArray(version.locks) && version.locks.length) {
         lockFiles.set(plan, { name: '來自 ' + name, locks: version.locks });
       }

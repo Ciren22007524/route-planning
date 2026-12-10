@@ -20,7 +20,7 @@ function readEnvelope(value: unknown, kind: Kind) {
   return { id, body };
 }
 
-function readVersion(value: unknown) {
+export function readVersion(value: unknown) {
   const { id, body } = readEnvelope(value, 'plan_version');
   return { id, ...readVersionBody(body) };
 }

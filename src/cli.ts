@@ -12,7 +12,8 @@ import { revise } from './revise.js';
 import { reportSlack } from './slack.js';
 import { preflight } from './preflight.js';
 import { simulateDelays } from './delay.js';
-import { recordVersion, recordReview, verifyRecords } from './records.js';
+import { recordVersion, recordReview, readVersion, verifyRecords } from './records.js';
+import { reviewActuals } from './actuals.js';
 import { validatePlan } from './validate.js';
 
 const usage = 'Usage: route-planning solve <case.json|->\n' +
@@ -31,15 +32,21 @@ const usage = 'Usage: route-planning solve <case.json|->\n' +
   '       route-planning simulate-delays <case.json|-> <plan.json|-> <scenarios.json|->\n' +
   '       route-planning record-version <case.json|-> <plan.json|-> <metadata.json|-> [parent-version.json|->]\n' +
   '       route-planning record-review <version.json|-> <review-input.json|->\n' +
-  '       route-planning verify-record <version.json|-> [review-record.json|->]';
+  '       route-planning verify-record <version.json|-> [review-record.json|->]\n' +
+  '       route-planning actuals <version.json|-> <actuals.csv|->';
 
-function readJson(file: string): unknown {
+function readText(file: string): string {
   let raw: string;
   try {
     raw = readFileSync(file === '-' ? 0 : file, 'utf8');
   } catch (error) {
     throw new InputError(file + ': ' + (error as Error).message);
   }
+  return raw;
+}
+
+function readJson(file: string): unknown {
+  const raw = readText(file);
   try {
     return JSON.parse(raw) as unknown;
   } catch (error) {
@@ -57,6 +64,10 @@ function main(args: string[]): void {
     return;
   }
   const [command, file, planFile, mode, locksFile] = args;
+  if (command === 'actuals' && args.length === 3 && (file !== '-' || planFile !== '-')) {
+    writeJson(reviewActuals(readVersion(readJson(file)), readText(planFile)));
+    return;
+  }
   if (command === 'record-version' && (args.length === 4 || args.length === 5) &&
       args.filter(arg => arg === '-').length <= 1) {
     writeJson(recordVersion(readJson(file), readJson(planFile), readJson(mode),
