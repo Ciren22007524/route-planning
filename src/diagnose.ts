@@ -15,7 +15,7 @@ function summary(result: Result, stopCount: number) {
   };
 }
 
-export function diagnose(value: unknown) {
+export function prepareDiagnosis(value: unknown) {
   const root = record(value, '$');
   const { problem, settings } = parseCase(root);
   if (!Array.isArray(root.scenarios) || root.scenarios.length < 1 || root.scenarios.length > 50) {
@@ -64,6 +64,11 @@ export function diagnose(value: unknown) {
     }
   });
 
+  return { problem, settings, scenarios };
+}
+
+export function diagnose(value: unknown) {
+  const { problem, settings, scenarios } = prepareDiagnosis(value);
   const baseline = summary(solve(problem, settings), problem.stops.length);
   const baselinePending = new Set(baseline.unassigned.map(stop => stop.stopId));
   return {

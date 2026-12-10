@@ -268,3 +268,21 @@ node dist/cli.js verify-record /tmp/plan-version.json /tmp/plan-review.json
 `record-review` 把呼叫端提供的 `reviewer`、`reviewedAt`、`decision`（`approved` 或 `rejected`）和選填 `note` 綁到確切版本。兩種時間欄位皆使用 UTC 毫秒格式，例如 `2026-12-10T09:00:00.000Z`。原計畫若有未排入訂單或零餘裕，驗證結果仍會顯示 `preflightStatus: "review"`。
 
 版本與核准紀錄皆為含 `id`、`body` 的 JSON 檔。ID 是物件鍵排序後，以 UTF-8 編碼的內容 SHA-256。陣列順序保留。`verify-record` 會重新檢查雜湊與原始計畫，並確認核准紀錄所指版本一致。雜湊用於核對內容一致性。操作人身分、保存、授權與發佈由 Logistics-Service 或其他整合端管理。
+
+## 本機配送工作台
+
+```sh
+npm run viewer
+```
+
+在瀏覽器前往 `http://127.0.0.1:3000`。預設載入 24 筆合成案例。也可以輸入自己的案例 JSON，再載入 CLI 產生的計畫 JSON 或從案例求解。選擇車輛或時間軸上的服務區段，可查看各站的抵達、等待、服務與餘裕。未排入的訂單另列於下方。
+
+| 比較方式 | 輸入 |
+| --- | --- |
+| 兩版計畫 | 載入比較版計畫。若配送資料有異動，可先載入比較案例。兩份案例須使用同一配送中心及相對時間起點。 |
+| 條件試算 | 載入含 `scenarios` 的 JSON，沿用 `diagnose` 的加車、延長班次或放寬時窗格式與基準案例的求解設定。 |
+| 延誤模擬 | 載入 `simulate-delays` 的情境設定，例如 `examples/dispatch-delays.json` 搭配 `examples/logistics-case.json` 和 `examples/logistics-plan.json`。 |
+
+比較模式使用相同的時間刻度，窄螢幕會上下排列。畫面上的差異表會列出換車、換序、抵達變動及增減的訂單，延誤情境則列出逾時停靠點和晚返倉秒數。提供的合成範例已內建三種比較方式。
+
+案例和計畫由瀏覽器讀取並在本機運算。預設伺服器只監聽 `127.0.0.1`，供應畫面、程式與合成範例。可用 `npm run viewer -- 3001` 改用其他埠。

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>配送工作台 · Route Planning</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/modules/browser.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>配送工作台</span></div>
+    <div class="top-actions"><span class="local-status"><i></i>本機瀏覽</span><button id="demo" class="button alternate" type="button">載入範例</button></div>
+  </header>
+  <main class="workspace">
+    <aside class="controls" aria-label="資料與比較設定">
+      <section class="control-section">
+        <h2>基準計畫</h2>
+        <label class="field">案例 JSON<input id="base-case" type="file" accept=".json,application/json"></label>
+        <label class="field">計畫 JSON<input id="base-plan" type="file" accept=".json,application/json" disabled></label>
+        <button class="button" id="solve-base" type="button" disabled>從案例產生計畫</button>
+      </section>
+      <section class="control-section">
+        <h2>比較</h2>
+        <label class="field">比較方式
+          <select id="mode" disabled>
+            <option value="none">單一計畫</option>
+            <option value="plan">兩版計畫</option>
+            <option value="scenario">條件試算</option>
+            <option value="delay">延誤模擬</option>
+          </select>
+        </label>
+        <div id="compare-plan" hidden>
+          <label class="field">比較案例 JSON（選填）<input id="other-case" type="file" accept=".json,application/json"></label>
+          <label class="field">比較計畫 JSON<input id="other-plan" type="file" accept=".json,application/json"></label>
+        </div>
+        <div id="compare-file" hidden>
+          <label class="field"><span id="scenario-label">情境 JSON</span><input id="scenario-file" type="file" accept=".json,application/json"></label>
+        </div>
+        <label id="variant-field" class="field" hidden>選擇情境<select id="variant"></select></label>
+        <p id="compare-help" class="hint" hidden></p>
+      </section>
+    </aside>
+    <div class="content">
+      <header class="page-heading">
+        <div><h1>配送時間軸</h1><p id="sources" class="sources">正在讀取合成範例…</p></div>
+        <span class="time-unit">相對案例起點</span>
+      </header>
+      <p id="status" class="status" aria-live="polite" hidden></p>
+      <section id="metrics" class="metrics" aria-label="配送統計"></section>
+      <div id="boards" class="boards"></div>
+      <div id="details" class="details"></div>
+    </div>
+  </main>
+</body>
+</html>
