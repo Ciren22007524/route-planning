@@ -1,4 +1,7 @@
-export type Vehicle = { id: string; capacityGrams: number; earliestDeparture: number; latestReturn: number };
+export type Vehicle = {
+  id: string; capacityGrams: number; earliestDeparture: number; latestReturn: number;
+  capabilities?: string[];
+};
 export type Stop = {
   id: string;
   shipmentId?: string;
@@ -6,6 +9,8 @@ export type Stop = {
   windowStart: number;
   windowEnd: number;
   serviceSeconds: number;
+  eligibleVehicleIds?: string[];
+  requiredCapabilities?: string[];
 };
 export type RouteLocks = {
   vehicleByStop: Map<number, number>;
@@ -66,6 +71,22 @@ function unique(seen: Set<string>, value: string, path: string): void {
   seen.add(value);
 }
 
+export function optionalIds(value: unknown, path: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  const seen = new Set<string>();
+  return array(value, path).map((entry, i) => {
+    const location = path + '[' + i + ']';
+    const key = id(entry, location);
+    unique(seen, key, location);
+    return key;
+  });
+}
+
+export function canServe(vehicle: Vehicle, stop: Stop): boolean {
+  return (!stop.eligibleVehicleIds || stop.eligibleVehicleIds.includes(vehicle.id)) &&
+    (!stop.requiredCapabilities || stop.requiredCapabilities.every(capability => vehicle.capabilities?.includes(capability)));
+}
+
 function interval(start: number, end: number, path: string): void {
   if (end < start) fail(path, 'must be greater than or equal to the start');
 }
@@ -83,7 +104,8 @@ export function parseProblem(value: unknown): Problem {
     const earliestDeparture = integer(row.earliestDeparture, path + '.earliestDeparture');
     const latestReturn = integer(row.latestReturn, path + '.latestReturn');
     interval(earliestDeparture, latestReturn, path + '.latestReturn');
-    return { id: vehicleId, capacityGrams, earliestDeparture, latestReturn };
+    const capabilities = optionalIds(row.capabilities, path + '.capabilities');
+    return { id: vehicleId, capacityGrams, earliestDeparture, latestReturn, capabilities };
   });
   const nodes = new Set([depotId]);
   const shipmentIds = new Set<string>();
@@ -99,7 +121,9 @@ export function parseProblem(value: unknown): Problem {
     const serviceSeconds = integer(row.serviceSeconds, path + '.serviceSeconds');
     const shipmentId = row.shipmentId === undefined ? undefined : id(row.shipmentId, path + '.shipmentId');
     if (shipmentId !== undefined) unique(shipmentIds, shipmentId, path + '.shipmentId');
-    return { id: stopId, weightGrams, windowStart, windowEnd, serviceSeconds, shipmentId };
+    const eligibleVehicleIds = optionalIds(row.eligibleVehicleIds, path + '.eligibleVehicleIds');
+    const requiredCapabilities = optionalIds(row.requiredCapabilities, path + '.requiredCapabilities');
+    return { id: stopId, weightGrams, windowStart, windowEnd, serviceSeconds, shipmentId, eligibleVehicleIds, requiredCapabilities };
   });
 
   const matrix = record(root.matrix, '$.matrix');

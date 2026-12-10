@@ -12,6 +12,7 @@ import { revise } from '../dist/revise.js';
 import { reportSlack } from '../dist/slack.js';
 import { preflight } from '../dist/preflight.js';
 import { simulateDelays } from '../dist/delay.js';
+import { recordVersion, recordReview, verifyRecords } from '../dist/records.js';
 
 const small = JSON.parse(readFileSync(new URL('../cases/small.json', import.meta.url), 'utf8'));
 const large = JSON.parse(readFileSync(new URL('../cases/large.json', import.meta.url), 'utf8'));
@@ -639,4 +640,81 @@ test('delay validation rejects idle routes, unassigned stops, and overflowing ti
   assert.throws(() => simulate({ type: 'departure_delay', vehicleId: 'idle', seconds: 1 }), /events\[0\]\.vehicleId/);
   assert.throws(() => simulate({ type: 'service_overrun', stopId: '2', seconds: 1 }), /events\[0\]\.stopId/);
   assert.throws(() => simulate({ type: 'departure_delay', vehicleId: 'V', seconds: Number.MAX_SAFE_INTEGER }), /safe integer range/);
+});
+
+test('all solver modes enforce vehicle allowlists and capabilities', () => {
+  const input = JSON.parse(readFileSync(new URL('../examples/eligible-case.json', import.meta.url), 'utf8'));
+  for (const settings of small.comparison) {
+    const result = plan(input, settings);
+    checkRoutes(input, result);
+    assert.deepEqual(result.routes.map(route => route.stops.map(stop => stop.stopId)), [['standard-only'], ['cold']]);
+    assert.equal(result.unassigned[0].reason, 'no_eligible_vehicle');
+    assert.equal(result.unassigned[0].stopId, 'frozen');
+  }
+  input.stops[0].eligibleVehicleIds = ['standard'];
+  assert.equal(plan(input).unassigned.find(stop => stop.stopId === 'cold').reason, 'no_eligible_vehicle');
+  input.stops[0].eligibleVehicleIds = ['standard', 'standard'];
+  const invalid = run('solve', input);
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /stops\[0\]\.eligibleVehicleIds\[1\]/);
+});
+
+test('eligibility applies to plan validation and changed lock commitments', () => {
+  const input = fixture([{}], [[0, 3], [4, 0]]);
+  input.vehicles.push({ ...input.vehicles[0], id: 'qualified', capabilities: ['chilled'] });
+  const baseline = plan(input);
+  assert.equal(baseline.routes[0].stops[0].stopId, '1');
+  const previous = parseCase(input).problem;
+  input.stops[0].requiredCapabilities = ['chilled'];
+  const { problem, settings } = parseCase(input);
+  const report = preflight(problem, baseline);
+  assert.equal(report.status, 'blocked');
+  assert.match(report.validation.issues[0].message, /eligibility/);
+  const revised = revise(previous, problem, settings, baseline, { locks: [{ vehicleId: 'V', stopIds: ['1'] }] });
+  assert.equal(revised.commitments[0].reason, 'lock_conflict');
+  assert.equal(revised.plan.routes[1].stops[0].stopId, '1');
+});
+
+test('logistics draft carries eligibility constraints and reports malformed lists per shipment', () => {
+  const input = JSON.parse(readFileSync(new URL('../examples/logistics-snapshot.json', import.meta.url), 'utf8'));
+  const item = input.planningByShipmentId['shipment-demo-012'];
+  item.requiredCapabilities = ['cold'];
+  let result = JSON.parse(run('logistics-draft', input).stdout);
+  assert.equal(result.plan.unassigned[0].reason, 'no_eligible_vehicle');
+  assert.deepEqual(result.case.stops[0].requiredCapabilities, ['cold']);
+  item.requiredCapabilities = ['cold', 'cold'];
+  result = JSON.parse(run('logistics-draft', input).stdout);
+  assert.equal(result.case.stops.length, 0);
+  assert.equal(result.rejected[0].issues[0].field, 'requiredCapabilities');
+});
+
+test('version and review records link predecessors and detect edits or cross-version approval', () => {
+  const initial = plan(small, { algorithm: 'greedy' });
+  const first = recordVersion(small, initial, { createdAt: '2026-12-10T09:00:00.000Z' });
+  const reversedKeys = Object.fromEntries(Object.entries(small).reverse());
+  assert.equal(recordVersion(reversedKeys, initial, { createdAt: '2026-12-10T09:00:00.000Z' }).id, first.id);
+  const updated = plan(small, { algorithm: 'exact' });
+  const second = recordVersion(small, updated, { createdAt: '2026-12-10T09:01:00.000Z' }, first);
+  assert.equal(second.body.previousVersionId, first.id);
+  assert.equal(second.body.diff.totalsDelta.travelSeconds, -18);
+  const review = recordReview(second, {
+    reviewedAt: '2026-12-10T09:02:00.000Z', reviewer: 'dispatch-test', decision: 'approved',
+  });
+  const checked = verifyRecords(JSON.parse(JSON.stringify(second)), JSON.parse(JSON.stringify(review)));
+  assert.equal(checked.valid, true);
+  assert.equal(checked.review.decision, 'approved');
+  assert.throws(() => verifyRecords(first, review), /another version/);
+  const altered = structuredClone(second);
+  altered.body.plan.routes[0].returnTime++;
+  assert.throws(() => verifyRecords(altered), /digest does not match/);
+  const editedReview = structuredClone(review);
+  editedReview.body.reviewer = 'someone else';
+  assert.throws(() => verifyRecords(second, editedReview), /digest does not match/);
+  assert.throws(() => recordReview(second, {
+    reviewedAt: '2026-12-10T08:59:00.000Z', reviewer: 'dispatch-test', decision: 'approved',
+  }), /cannot precede/);
+  const unavailable = updated.routes.find(route => !route.stops.some(stop => stop.stopId === 'A')).vehicleId;
+  assert.throws(() => recordVersion(small, updated, {
+    createdAt: '2026-12-10T09:01:00.000Z', locks: [{ vehicleId: unavailable, stopIds: ['A'] }],
+  }), /violates required lock/);
 });

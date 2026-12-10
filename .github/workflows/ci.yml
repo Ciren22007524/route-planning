@@ -40,3 +40,10 @@ jobs:
           node dist/cli.js slack examples/revision-next.json "$revised"
           node dist/cli.js preflight examples/logistics-case.json "$plan" examples/route-locks.json
           node dist/cli.js simulate-delays examples/logistics-case.json "$plan" examples/dispatch-delays.json
+          eligible="$RUNNER_TEMP/eligible-plan.json"
+          version="$RUNNER_TEMP/plan-version.json"
+          review="$RUNNER_TEMP/plan-review.json"
+          node dist/cli.js solve examples/eligible-case.json > "$eligible"
+          node dist/cli.js record-version examples/eligible-case.json "$eligible" examples/version-metadata.json > "$version"
+          node dist/cli.js record-review "$version" examples/review-input.json > "$review"
+          node dist/cli.js verify-record "$version" "$review"

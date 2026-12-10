@@ -242,3 +242,29 @@ node dist/cli.js simulate-delays examples/logistics-case.json examples/logistics
 | `service_overrun` | 已排入的 `stopId`、額外服務秒數 `seconds` |
 
 輸出包含受影響車輛的新時刻、相對原計畫的延誤、各站超過關窗的秒數，以及各車超過返倉期限的秒數。正常完成試算時結束碼為 0，逾時情形由 JSON 結果呈現。範例第二個情境的結果為一站逾時 300 秒、一台車晚返倉 120 秒。`schemas/delay-scenarios.schema.json` 可用來驗證情境格式。
+
+## 車輛承運資格
+
+`vehicles[].capabilities` 可宣告車輛具備的能力。停靠點可提供以下一種或兩種限制：
+
+| 欄位 | 規則 |
+| --- | --- |
+| `eligibleVehicleIds` | 只允許清單中的車輛承運。省略表示不限車輛，空清單表示沒有可派車輛。 |
+| `requiredCapabilities` | 車輛須具備清單中的每項能力。省略或提供空清單表示無額外能力要求。 |
+
+兩項限制同時設定時，車輛須同時符合。識別值區分大小寫。停用車輛可留在指定清單中，求解只考慮目前案例中的車輛。沒有符合資格的車輛時，回報 `no_eligible_vehicle`。若整個車隊為空，回報 `no_vehicle`。求解、計畫驗證、出車前檢查、跨版本重排都套用同一規則。跨版本重排會把新資格造成的鎖定衝突列入釋放原因。Logistics-Service 唯讀試算也接受 `planningByShipmentId` 內的這兩項選填欄位。
+
+## 計畫版本與人工核准紀錄
+
+```sh
+node dist/cli.js solve examples/eligible-case.json > /tmp/eligible-plan.json
+node dist/cli.js record-version examples/eligible-case.json /tmp/eligible-plan.json examples/version-metadata.json > /tmp/plan-version.json
+node dist/cli.js record-review /tmp/plan-version.json examples/review-input.json > /tmp/plan-review.json
+node dist/cli.js verify-record /tmp/plan-version.json /tmp/plan-review.json
+```
+
+`record-version` 保存原始案例、計畫、求解設定與鎖定。建立前會檢查計畫可行性與鎖定。版本資料使用 `createdAt`，可另附 `locks`。第四個檔案參數可提供上一版版本紀錄，新紀錄會存入上一版 ID 和計畫差異。跨版比較使用同一配送中心與相同時間起點。
+
+`record-review` 把呼叫端提供的 `reviewer`、`reviewedAt`、`decision`（`approved` 或 `rejected`）和選填 `note` 綁到確切版本。兩種時間欄位皆使用 UTC 毫秒格式，例如 `2026-12-10T09:00:00.000Z`。原計畫若有未排入訂單或零餘裕，驗證結果仍會顯示 `preflightStatus: "review"`。
+
+版本與核准紀錄皆為含 `id`、`body` 的 JSON 檔。ID 是物件鍵排序後，以 UTF-8 編碼的內容 SHA-256。陣列順序保留。`verify-record` 會重新檢查雜湊與原始計畫，並確認核准紀錄所指版本一致。雜湊用於核對內容一致性。操作人身分、保存、授權與發佈由 Logistics-Service 或其他整合端管理。

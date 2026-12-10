@@ -1,4 +1,4 @@
-import type { Problem } from './input.js';
+import { canServe, type Problem } from './input.js';
 
 export type Visit = {
   stopIndex: number;
@@ -39,7 +39,7 @@ export function evaluatePrefix(
     const nextNode = stopIndex + 1;
     const travel = problem.travel[previousNode][nextNode];
     loadGrams += stop.weightGrams;
-    if (loadGrams > vehicle.capacityGrams || travel > vehicle.latestReturn - departure) return null;
+    if (!canServe(vehicle, stop) || loadGrams > vehicle.capacityGrams || travel > vehicle.latestReturn - departure) return null;
     const arrival = departure + travel;
     const serviceStart = Math.max(arrival, stop.windowStart);
     if (serviceStart > stop.windowEnd || stop.serviceSeconds > vehicle.latestReturn - serviceStart) return null;

@@ -17,11 +17,13 @@ test('draft 2020-12 schemas validate committed examples and generated plans', ()
   function check(name, value) {
     assert.ok(validator.validate(name, value), validator.errorsText());
   }
-  for (const path of ['cases/small.json', 'cases/large.json', 'examples/logistics-case.json', 'examples/diagnose-case.json', 'examples/revision-next.json']) {
+  for (const path of ['cases/small.json', 'cases/large.json', 'examples/logistics-case.json', 'examples/diagnose-case.json', 'examples/revision-next.json', 'examples/eligible-case.json']) {
     check('case', json(path));
   }
   for (const path of ['cases/batch.json', 'cases/batch-120.json']) check('batch-options', json(path));
   check('plan', json('examples/logistics-plan.json'));
+  const eligible = parseCase(json('examples/eligible-case.json'));
+  check('plan', JSON.parse(JSON.stringify(solve(eligible.problem, eligible.settings))));
   check('route-locks', json('examples/route-locks.json'));
   check('route-locks', json('examples/revision-locks.json'));
   check('route-locks', { locks: [] });

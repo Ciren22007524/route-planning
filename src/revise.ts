@@ -1,5 +1,5 @@
 import { exactStopsLimit, exactVehiclesLimit, findExact } from './exact.js';
-import { InputError, type Problem, type Settings, type Stop } from './input.js';
+import { canServe, InputError, type Problem, type Settings, type Stop } from './input.js';
 import { comparePlanVersions } from './diff.js';
 import { readLocks, readReferenceLocks } from './replan.js';
 import { evaluateRoute, insert, makePlan, type Plan } from './route.js';
@@ -11,7 +11,7 @@ type Witness =
   | { feasible: true; plan: Plan; seed: Plan }
   | { feasible: false; reason: 'lock_conflict' | 'feasibility_unconfirmed' };
 
-function matchOrders(previous: Problem, next: Problem) {
+export function matchOrders(previous: Problem, next: Problem) {
   const nextByStop = new Map(next.stops.map(stop => [stop.id, stop]));
   const nextByShipment = new Map(next.stops.flatMap(stop => stop.shipmentId === undefined ? [] : [[stop.shipmentId, stop] as const]));
   const currentByPrevious = new Map<string, Stop>();
@@ -45,7 +45,10 @@ function findWitness(problem: Problem, projected: number[][]): Witness {
   for (const [vehicle, groups] of problem.locks?.groupsByVehicle ?? []) {
     const required = new Set(groups.flatMap(group => group.stops));
     const weight = [...required].reduce((sum, stop) => sum + problem.stops[stop].weightGrams, 0);
-    if (weight > problem.vehicles[vehicle].capacityGrams) return { feasible: false, reason: 'lock_conflict' };
+    const assignedVehicle = problem.vehicles[vehicle];
+    if (weight > assignedVehicle.capacityGrams || [...required].some(stop => !canServe(assignedVehicle, problem.stops[stop]))) {
+      return { feasible: false, reason: 'lock_conflict' };
+    }
   }
   if (problem.stops.length <= exactStopsLimit && problem.vehicles.length <= exactVehiclesLimit) {
     const result = findExact(problem);

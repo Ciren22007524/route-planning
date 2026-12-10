@@ -1,4 +1,4 @@
-import { InputError, integer, parseCase, record, type Stop } from './input.js';
+import { InputError, integer, optionalIds, parseCase, record, type Stop } from './input.js';
 import { solve } from './solve.js';
 
 type Rejection = { index: number; shipmentId?: string; issues: { field: string; message: string }[] };
@@ -88,13 +88,24 @@ export function planLogistics(value: unknown) {
     if (windowStart !== undefined && windowEnd !== undefined && windowEnd < windowStart) {
       add('windowEnd', 'must be greater than or equal to windowStart');
     }
+    function planningIds(field: string): string[] | undefined {
+      try {
+        return optionalIds(fields[field], field);
+      } catch (error) {
+        if (!(error instanceof InputError)) throw error;
+        add(field, error.message);
+        return undefined;
+      }
+    }
+    const eligibleVehicleIds = planningIds('eligibleVehicleIds');
+    const requiredCapabilities = planningIds('requiredCapabilities');
     if (!positions.has(shipmentId)) add('matrix', 'missing travel-time node');
     if (issues.length || weightGrams === undefined || windowStart === undefined ||
         windowEnd === undefined || serviceSeconds === undefined) {
       rejected.push({ index, shipmentId, issues });
       continue;
     }
-    stops.push({ id: shipmentId, shipmentId, weightGrams, windowStart, windowEnd, serviceSeconds });
+    stops.push({ id: shipmentId, shipmentId, weightGrams, windowStart, windowEnd, serviceSeconds, eligibleVehicleIds, requiredCapabilities });
   }
 
   const nodeIds = [depotId, ...stops.map(stop => stop.id)];

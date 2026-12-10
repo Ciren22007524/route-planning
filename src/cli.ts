@@ -12,6 +12,7 @@ import { revise } from './revise.js';
 import { reportSlack } from './slack.js';
 import { preflight } from './preflight.js';
 import { simulateDelays } from './delay.js';
+import { recordVersion, recordReview, verifyRecords } from './records.js';
 import { validatePlan } from './validate.js';
 
 const usage = 'Usage: route-planning solve <case.json|->\n' +
@@ -27,7 +28,10 @@ const usage = 'Usage: route-planning solve <case.json|->\n' +
   '       route-planning revise <previous-case.json|-> <next-case.json|-> <reference.json|-> <locks.json|->\n' +
   '       route-planning slack <case.json|-> <plan.json|->\n' +
   '       route-planning preflight <case.json|-> <plan.json|-> [locks.json|->]\n' +
-  '       route-planning simulate-delays <case.json|-> <plan.json|-> <scenarios.json|->';
+  '       route-planning simulate-delays <case.json|-> <plan.json|-> <scenarios.json|->\n' +
+  '       route-planning record-version <case.json|-> <plan.json|-> <metadata.json|-> [parent-version.json|->]\n' +
+  '       route-planning record-review <version.json|-> <review-input.json|->\n' +
+  '       route-planning verify-record <version.json|-> [review-record.json|->]';
 
 function readJson(file: string): unknown {
   let raw: string;
@@ -53,6 +57,21 @@ function main(args: string[]): void {
     return;
   }
   const [command, file, planFile, mode, locksFile] = args;
+  if (command === 'record-version' && (args.length === 4 || args.length === 5) &&
+      args.filter(arg => arg === '-').length <= 1) {
+    writeJson(recordVersion(readJson(file), readJson(planFile), readJson(mode),
+      locksFile === undefined ? undefined : readJson(locksFile)));
+    return;
+  }
+  if (command === 'record-review' && args.length === 3 && args.filter(arg => arg === '-').length <= 1) {
+    writeJson(recordReview(readJson(file), readJson(planFile)));
+    return;
+  }
+  if (command === 'verify-record' && (args.length === 2 || args.length === 3) &&
+      args.filter(arg => arg === '-').length <= 1) {
+    writeJson(verifyRecords(readJson(file), planFile === undefined ? undefined : readJson(planFile)));
+    return;
+  }
   if (command === 'revise' && args.length === 5 && args.filter(arg => arg === '-').length <= 1) {
     const previous = parseProblem(readJson(file));
     const { problem, settings } = parseCase(readJson(planFile));

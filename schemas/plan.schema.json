@@ -209,6 +209,7 @@
           "reason": {
             "enum": [
               "no_vehicle",
+              "no_eligible_vehicle",
               "exceeds_vehicle_capacity",
               "time_window_unreachable",
               "shift_return_unreachable",

@@ -1,4 +1,4 @@
-import type { Problem, Settings } from './input.js';
+import { canServe, type Problem, type Settings } from './input.js';
 import { exact } from './exact.js';
 import { greedy, improve, repair, rebuild } from './heuristics.js';
 import { comparePlans, minimizeWaiting, unassigned, type Plan } from './route.js';
@@ -23,7 +23,8 @@ function shortestFromDepot(travel: number[][], reverse: boolean): number[] {
 
 const reasonMessages = {
   no_vehicle: '案例沒有可用車輛',
-  exceeds_vehicle_capacity: '重量超過所有車輛的載重上限',
+  no_eligible_vehicle: '沒有車輛符合此停靠點的承運資格',
+  exceeds_vehicle_capacity: '重量超過所有符合承運資格車輛的載重上限',
   time_window_unreachable: '可載運的車輛皆無法在時間窗內開始服務',
   shift_return_unreachable: '可載運的車輛皆無法同時滿足時間窗與返倉期限',
   proven_infeasible: '窮舉證明此停靠點無法出現在任何可行路線',
@@ -37,7 +38,8 @@ function omittedStops(problem: Problem, plan: Plan, feasibleStops?: number) {
   const inbound = shortestFromDepot(problem.travel, true);
   return pending.map(index => {
     const stop = problem.stops[index];
-    const vehicles = problem.vehicles.filter(vehicle => vehicle.capacityGrams >= stop.weightGrams);
+    const eligible = problem.vehicles.filter(vehicle => canServe(vehicle, stop));
+    const vehicles = eligible.filter(vehicle => vehicle.capacityGrams >= stop.weightGrams);
     // Relax the route to shortest paths and ignore every other stop's constraints.
     const starts = vehicles
       .filter(vehicle => outbound[index + 1] <= stop.windowEnd - vehicle.earliestDeparture)
@@ -47,6 +49,7 @@ function omittedStops(problem: Problem, plan: Plan, feasibleStops?: number) {
       }));
     let reason: keyof typeof reasonMessages = 'not_in_current_plan';
     if (!problem.vehicles.length) reason = 'no_vehicle';
+    else if (!eligible.length) reason = 'no_eligible_vehicle';
     else if (!vehicles.length) reason = 'exceeds_vehicle_capacity';
     else if (!starts.length) reason = 'time_window_unreachable';
     else if (!starts.some(({ vehicle, time }) => {

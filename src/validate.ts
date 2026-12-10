@@ -1,4 +1,4 @@
-import { InputError, type Problem } from './input.js';
+import { canServe, InputError, type Problem } from './input.js';
 import type { solve } from './solve.js';
 
 type Issue = { path: string; message: string };
@@ -81,6 +81,9 @@ export function validatePlan(problem: Problem, value: unknown) {
       const departure = second(visit.departure, visitPath + '.departure');
       const waiting = second(visit.waitingSeconds, visitPath + '.waitingSeconds');
       if (match) {
+        if (vehicle && !canServe(vehicle, match.stop)) {
+          add(visitPath + '.stopId', 'vehicle does not meet this stop’s eligibility requirements');
+        }
         loadGrams += match.stop.weightGrams;
         serviceSeconds += match.stop.serviceSeconds;
         if (previous !== undefined) {
