@@ -1,4 +1,4 @@
-import { buildDelivery, quickDelay, type DelayKind } from './browser-dispatch.js';
+import { buildDelivery, deliveryLimitBytes, openDelivery, openVersion, quickDelay, type DelayKind } from './browser-dispatch.js';
 import { preflight } from './preflight.js';
 import { timeScale, toTimeline, type Plan, type Timeline } from './browser-model.js';
 import { simulateDelays } from './delay.js';
@@ -520,7 +520,7 @@ function resetComparison() {
   control<HTMLInputElement>('dispatch-locks').value = '';
   focusSide = 0;
   focusStop = '';
-  for (const id of ['other-case', 'other-plan', 'scenario-file']) control<HTMLInputElement>(id).value = '';
+  for (const id of ['other-case', 'other-plan', 'other-archive', 'scenario-file']) control<HTMLInputElement>(id).value = '';
 }
 function updateMode() {
   resetComparison();
@@ -560,13 +560,58 @@ async function loadDemo() {
     workspaceView = 'timeline';
     focusVehicle = '';
     mode.value = 'none';
-    for (const id of ['base-case', 'base-plan']) control<HTMLInputElement>(id).value = '';
+    for (const id of ['base-case', 'base-plan', 'base-archive']) control<HTMLInputElement>(id).value = '';
     updateMode();
   } catch (error) {
     if (ticket === generation) message(String(error), true);
   }
 }
 
+function onArchive(id: string, side: 'baseline' | 'comparison') {
+  const input = control<HTMLInputElement>(id);
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    input.value = '';
+    const ticket = ++generation;
+    message('正在驗證 ' + file.name + '…');
+    try {
+      if (file.size > deliveryLimitBytes) throw new InputError('交付檔超過 32 MiB 上限。');
+      const isZip = file.name.toLowerCase().endsWith('.zip') || file.type === 'application/zip';
+      const version = isZip
+        ? await openDelivery(new Uint8Array(await file.arrayBuffer()))
+        : await openVersion(JSON.parse(await file.text()) as unknown);
+      if (ticket !== generation) return;
+      const name = '版本 ' + version.id.slice(0, 12);
+      const current = { value: version.caseValue, problem: version.problem, name: file.name };
+      const plan = version.plan;
+
+      if (side === 'baseline') {
+        baselineCase = current;
+        applyBaseline(plan, name);
+        for (const id of ['base-case', 'base-plan']) control<HTMLInputElement>(id).value = '';
+      } else {
+        if (!baseline || !baselineCase || mode.value !== 'plan') return;
+        const next = compare(current, plan, name);
+        otherCase = current;
+        comparison = next;
+        deliverySide = 1;
+        for (const id of ['other-case', 'other-plan']) control<HTMLInputElement>(id).value = '';
+      }
+      if (Array.isArray(version.locks) && version.locks.length) {
+        lockFiles.set(plan, { name: '來自 ' + name, locks: version.locks });
+      }
+      workspaceView = side === 'baseline' ? 'dispatch' : 'timeline';
+      render();
+      message('已開啟 ' + name + (isZip ? '，版本與兩份 CSV 均已核對。' : '，版本內容已核對。'));
+    } catch (error) {
+      if (ticket === generation) message(error instanceof Error ? error.message : String(error), true);
+    }
+  });
+}
+
+onArchive('base-archive', 'baseline');
+onArchive('other-archive', 'comparison');
 control('view-timeline').addEventListener('click', () => {
   workspaceView = 'timeline';
   renderDispatch();

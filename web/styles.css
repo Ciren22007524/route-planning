@@ -118,3 +118,5 @@ td { overflow-wrap: anywhere; }
 .button.secondary:hover:not(:disabled) { background: #e6e2ff; }
 .badge.review { color: #694900; background: #fff0bf; }
 .review-link { border: 0; padding: 0; color: var(--accent); background: transparent; text-decoration: underline; text-underline-offset: 3px; font-weight: 650; text-align: start; overflow-wrap: anywhere; }
+
+.archive-input { background: #f6f5ff; border: 1px solid #e7e3fa; padding: 9px; border-radius: 7px; color: #3e307a; }

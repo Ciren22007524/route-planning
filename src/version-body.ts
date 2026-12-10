@@ -50,3 +50,30 @@ export function prepareVersion(caseValue: unknown, planValue: unknown, metadata:
   };
   return { body, contents };
 }
+
+
+export function hashId(value: unknown, path: string) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new InputError(path + ': expected a SHA-256 digest');
+  return value;
+}
+
+export function readEnvelopeHeader(value: unknown, kind: 'plan_version' | 'plan_review') {
+  const label = kind === 'plan_version' ? 'version' : 'review';
+  const row = record(value, label);
+  const id = hashId(row.id, label + '.id');
+  const body = record(row.body, label + '.body');
+  if (body.kind !== kind || body.schemaVersion !== 1) {
+    throw new InputError(label + '.body: unexpected kind or schema version');
+  }
+  return { id, body, label };
+}
+
+export function readVersionBody(body: Record<string, unknown>) {
+  const createdAt = timestamp(body.createdAt, 'version.body.createdAt');
+  const previousVersionId = body.previousVersionId === null ? null : hashId(body.previousVersionId, 'version.body.previousVersionId');
+  const lockFile = record(body.lockFile, 'version.body.lockFile');
+  const locks = lockFile.locks;
+  const caseValue = record(body.case, 'version.body.case');
+  const contents = readPayload(caseValue, body.plan, lockFile);
+  return { createdAt, previousVersionId, caseValue, locks, ...contents };
+}

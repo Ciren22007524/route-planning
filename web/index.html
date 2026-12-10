@@ -17,6 +17,9 @@
     <aside class="controls" aria-label="資料與比較設定">
       <section class="control-section">
         <h2>基準計畫</h2>
+        <label class="field archive-input">開啟交付 ZIP 或版本 JSON
+          <input id="base-archive" type="file" accept=".zip,.json,application/zip,application/json">
+        </label>
         <label class="field">案例 JSON<input id="base-case" type="file" accept=".json,application/json"></label>
         <label class="field">計畫 JSON<input id="base-plan" type="file" accept=".json,application/json" disabled></label>
         <button class="button" id="solve-base" type="button" disabled>從案例產生計畫</button>
@@ -32,6 +35,9 @@
           </select>
         </label>
         <div id="compare-plan" hidden>
+          <label class="field archive-input">開啟比較版交付檔
+            <input id="other-archive" type="file" accept=".zip,.json,application/zip,application/json">
+          </label>
           <label class="field">比較案例 JSON（選填）<input id="other-case" type="file" accept=".json,application/json"></label>
           <label class="field">比較計畫 JSON<input id="other-plan" type="file" accept=".json,application/json"></label>
         </div>

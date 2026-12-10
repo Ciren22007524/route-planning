@@ -7,8 +7,8 @@ import { simulateDelays } from '../dist/delay.js';
 import { parseCase } from '../dist/input.js';
 import { solve } from '../dist/solve.js';
 import { createViewerServer } from '../dist/viewer-server.js';
-import { strFromU8, unzipSync } from 'fflate';
-import { buildDelivery, quickDelay } from '../dist/browser-dispatch.js';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { buildDelivery, deliveryLimitBytes, openDelivery, openVersion, quickDelay } from '../dist/browser-dispatch.js';
 import { exportCsv } from '../dist/csv.js';
 import { prepareDiagnosis } from '../dist/diagnose.js';
 import { recordVersion, verifyRecords } from '../dist/records.js';
@@ -98,4 +98,37 @@ test('quick delay converts minutes to the existing scenario events', () => {
   assert.deepEqual(quick.events, existing.events);
   assert.deepEqual(quick.routes, existing.routes);
   assert.throws(() => quickDelay(problem, baseline, 'departure_delay', 'van-01', 1.5), /延誤分鐘/);
+});
+
+test('opening a delivery restores the exact plan, case and lock assignments', async () => {
+  const input = fixture('examples/eligible-case.json');
+  const { problem, settings } = parseCase(input);
+  const plan = solve(problem, settings);
+  const locks = [{ vehicleId: 'chilled', stopIds: ['cold'] }];
+  const archive = await buildDelivery(input, plan, locks, '2026-12-10T09:00:00.000Z');
+  const opened = await openDelivery(archive.data);
+  assert.equal(opened.id, archive.id);
+  assert.equal(opened.preflightStatus, 'review');
+  assert.deepEqual(opened.caseValue, input);
+  assert.deepEqual(opened.locks, locks);
+  assert.deepEqual(opened.plan, JSON.parse(JSON.stringify(plan)));
+  const record = recordVersion(input, plan, { createdAt: '2026-12-10T09:00:00.000Z', locks });
+  assert.equal((await openVersion(record)).id, archive.id);
+});
+
+test('opening a delivery rejects altered contents, malformed containers, and size violations', async () => {
+  const input = fixture('examples/eligible-case.json');
+  const { problem, settings } = parseCase(input);
+  const plan = solve(problem, settings);
+  const archive = await buildDelivery(input, plan, undefined, '2026-12-10T09:00:00.000Z');
+  const files = unzipSync(archive.data);
+  const modified = JSON.parse(strFromU8(files['version.json']));
+  modified.body.createdAt = '2026-12-10T10:00:00.000Z';
+  await assert.rejects(openDelivery(zipSync({ ...files, 'version.json': strToU8(JSON.stringify(modified)) })), /版本 ID 不符/);
+  await assert.rejects(openDelivery(zipSync({ ...files, 'assigned.csv': strToU8('edited') })), /assigned.csv.*計畫不符/);
+  await assert.rejects(openDelivery(zipSync({ ...files, 'unassigned.csv': strToU8('edited') })), /unassigned.csv.*計畫不符/);
+  await assert.rejects(openDelivery(zipSync({ 'version.json': files['version.json'] })), /缺少/);
+  await assert.rejects(openDelivery(zipSync({ ...files, 'extra.txt': strToU8('extra') })), /多餘或重複/);
+  await assert.rejects(openDelivery(Uint8Array.of(0, 1, 2)), /無法讀取/);
+  await assert.rejects(openDelivery(new Uint8Array(deliveryLimitBytes + 1)), /32 MiB/);
 });

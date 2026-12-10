@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { comparePlanVersions } from './diff.js';
 import { InputError, record } from './input.js';
-import { canonicalJson, prepareVersion, readPayload, text, timestamp } from './version-body.js';
+import { canonicalJson, prepareVersion, readEnvelopeHeader, readVersionBody, text, timestamp } from './version-body.js';
 import { matchOrders } from './revise.js';
 
 type Kind = 'plan_version' | 'plan_review';
@@ -10,34 +10,19 @@ function digest(value: unknown) {
   return createHash('sha256').update(canonicalJson(value)).digest('hex');
 }
 
-function hashId(value: unknown, path: string) {
-  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw new InputError(path + ': expected a SHA-256 digest');
-  return value;
-}
-
 function envelope<T extends object>(body: T) {
   return { id: digest(body), body };
 }
 
 function readEnvelope(value: unknown, kind: Kind) {
-  const label = kind === 'plan_version' ? 'version' : 'review';
-  const row = record(value, label);
-  const id = hashId(row.id, label + '.id');
-  const body = record(row.body, label + '.body');
-  if (body.kind !== kind || body.schemaVersion !== 1) {
-    throw new InputError(label + '.body: unexpected kind or schema version');
-  }
+  const { label, id, body } = readEnvelopeHeader(value, kind);
   if (digest(body) !== id) throw new InputError(label + '.id: digest does not match record contents');
   return { id, body };
 }
 
 function readVersion(value: unknown) {
   const { id, body } = readEnvelope(value, 'plan_version');
-  const createdAt = timestamp(body.createdAt, 'version.body.createdAt');
-  const previousVersionId = body.previousVersionId === null ? null : hashId(body.previousVersionId, 'version.body.previousVersionId');
-  const lockFile = record(body.lockFile, 'version.body.lockFile');
-  const contents = readPayload(body.case, body.plan, lockFile);
-  return { id, createdAt, previousVersionId, ...contents };
+  return { id, ...readVersionBody(body) };
 }
 
 export function recordVersion(caseValue: unknown, planValue: unknown, metadata: unknown, parentValue?: unknown) {
