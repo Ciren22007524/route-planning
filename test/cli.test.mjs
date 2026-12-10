@@ -1,0 +1,314 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { parseCase } from '../dist/input.js';
+import { solve } from '../dist/solve.js';
+
+const small = JSON.parse(readFileSync(new URL('../cases/small.json', import.meta.url), 'utf8'));
+const large = JSON.parse(readFileSync(new URL('../cases/large.json', import.meta.url), 'utf8'));
+
+function run(command, input) {
+  return spawnSync(process.execPath, ['dist/cli.js', command, '-'], { input: JSON.stringify(input), encoding: 'utf8' });
+}
+
+function fixture(stops, seconds, vehicleOverrides = {}) {
+  return {
+    depot: { id: 'D' },
+    vehicles: [{ id: 'V', capacityGrams: 1000, earliestDeparture: 0, latestReturn: 30, ...vehicleOverrides }],
+    stops: stops.map((stop, i) => ({
+      id: String(i + 1), weightGrams: 500, windowStart: 0, windowEnd: 20, serviceSeconds: 2, ...stop,
+    })),
+    matrix: { nodeIds: ['D', ...stops.map((_, i) => String(i + 1))], seconds },
+    settings: { algorithm: 'greedy' },
+  };
+}
+
+function plan(input, settings = input.settings) {
+  const parsed = parseCase({ ...input, settings });
+  return solve(parsed.problem, parsed.settings);
+}
+
+function checkRoutes(input, result) {
+  const expected = input.stops.map(stop => stop.id).sort();
+  const seen = result.unassigned.map(stop => stop.stopId);
+  const totals = { servedOrders: 0, travelSeconds: 0, waitingSeconds: 0, serviceSeconds: 0, vehiclesUsed: 0 };
+  const travel = (from, to) => input.matrix.seconds[input.matrix.nodeIds.indexOf(from)][input.matrix.nodeIds.indexOf(to)];
+  assert.deepEqual(result.routes.map(route => route.vehicleId), input.vehicles.map(vehicle => vehicle.id));
+  for (const route of result.routes) {
+    const vehicle = input.vehicles.find(item => item.id === route.vehicleId);
+    const depot = input.depot.id;
+    let previousNode = depot;
+    let time = route.departure;
+    let load = 0;
+    let driving = 0;
+    let waiting = 0;
+    let service = 0;
+    if (route.stops.length) {
+      assert.equal(time, vehicle.earliestDeparture);
+      totals.vehiclesUsed++;
+      for (const visit of route.stops) {
+        const stop = input.stops.find(item => item.id === visit.stopId);
+        seen.push(stop.id);
+        assert.equal(visit.shipmentId, stop.shipmentId);
+        load += stop.weightGrams;
+        const leg = travel(previousNode, stop.id);
+        driving += leg;
+        assert.equal(visit.arrival, time + leg);
+        assert.equal(visit.serviceStart, Math.max(stop.windowStart, visit.arrival));
+        assert.ok(visit.serviceStart <= stop.windowEnd);
+        assert.equal(visit.departure, visit.serviceStart + stop.serviceSeconds);
+        assert.equal(visit.waitingSeconds, visit.serviceStart - visit.arrival);
+        waiting += visit.waitingSeconds;
+        service += stop.serviceSeconds;
+        time = visit.departure;
+        previousNode = stop.id;
+      }
+      const home = travel(previousNode, depot);
+      driving += home;
+      assert.equal(route.returnTime, time + home);
+      assert.ok(route.returnTime <= vehicle.latestReturn);
+    } else {
+      assert.equal(route.departure, null);
+      assert.equal(route.returnTime, null);
+    }
+    assert.equal(route.loadGrams, load);
+    assert.ok(load <= vehicle.capacityGrams);
+    assert.equal(route.travelSeconds, driving);
+    assert.equal(route.waitingSeconds, waiting);
+    assert.equal(route.serviceSeconds, service);
+    totals.servedOrders += route.stops.length;
+    totals.travelSeconds += driving;
+    totals.waitingSeconds += waiting;
+    totals.serviceSeconds += service;
+  }
+  assert.deepEqual(seen.sort(), expected);
+  assert.equal(result.totals.unassignedOrders, result.unassigned.length);
+  for (const [key, value] of Object.entries(totals)) assert.equal(result.totals[key], value);
+  assert.ok(result.totals.solveMilliseconds >= 0);
+}
+
+test('CLI reads a case and produces JSON with exact capacity, waiting, and directed legs', () => {
+  const input = fixture([{ windowStart: 8, windowEnd: 8 }, {}], [[0, 3, 10], [7, 0, 4], [6, 11, 0]]);
+  // Supply matrix rows and columns in an order different from the stop list.
+  input.matrix = { nodeIds: ['2', 'D', '1'], seconds: [[0, 6, 11], [10, 0, 3], [4, 7, 0]] };
+  const done = run('solve', input);
+  assert.equal(done.status, 0, done.stderr);
+  const result = JSON.parse(done.stdout);
+  checkRoutes(input, result);
+  assert.equal(result.routes[0].loadGrams, 1000);
+  assert.equal(result.routes[0].returnTime, 22);
+  assert.equal(result.totals.waitingSeconds, 5);
+  assert.equal(result.totals.travelSeconds, 13);
+});
+
+test('unassigned reasons prove unreachable windows, late returns, and overweight stops', () => {
+  const input = fixture([{ windowEnd: 1 }, {}, { weightGrams: 1001 }],
+    [[0, 5, 5, 5], [15, 0, 10, 10], [15, 10, 0, 10], [15, 10, 10, 0]], { latestReturn: 20 });
+  const result = plan(input);
+  checkRoutes(input, result);
+  assert.deepEqual(result.unassigned.map(stop => stop.reason),
+    ['time_window_unreachable', 'shift_return_unreachable', 'exceeds_vehicle_capacity']);
+});
+
+test('exact allows a later stop to supply a faster return on a non-metric matrix', () => {
+  const input = fixture([{}, {}], [[0, 1, 50], [50, 0, 1], [1, 50, 0]], { latestReturn: 7 });
+  const baseline = plan(input);
+  assert.equal(baseline.totals.servedOrders, 0);
+  assert.deepEqual(baseline.unassigned.map(stop => stop.message), ['未排入目前方案', '未排入目前方案']);
+  const optimum = plan(input, { algorithm: 'exact' });
+  checkRoutes(input, optimum);
+  assert.equal(optimum.totals.servedOrders, 2);
+  assert.equal(optimum.totals.travelSeconds, 3);
+  input.comparison = [input.settings, { algorithm: 'exact' }];
+  const done = run('benchmark', input);
+  assert.equal(done.status, 0, done.stderr);
+  const comparison = JSON.parse(done.stdout);
+  assert.equal(comparison.runs[0].unassignedGap, 2);
+  assert.equal(comparison.runs[0].travelGapSeconds, null);
+});
+
+test('exact can distinguish an impossible stop from a feasible stop left out by contention', () => {
+  const input = fixture([{}, {}], [[0, 1, 1], [1, 0, 1], [1, 1, 0]], { capacityGrams: 500 });
+  assert.equal(plan(input, { algorithm: 'exact' }).unassigned[0].reason, 'not_in_current_plan');
+  input.stops[0].windowEnd = 0;
+  input.matrix.seconds[0][1] = 50;
+  input.matrix.seconds[0][2] = 0;
+  input.matrix.seconds[2][1] = 0;
+  assert.equal(plan(input, { algorithm: 'exact' }).unassigned[0].reason, 'proven_infeasible');
+});
+
+test('empty routes and empty fleet have zero travel', () => {
+  const input = fixture([{}], [[99, 1], [1, 0]]);
+  input.vehicles = [];
+  const result = plan(input, { algorithm: 'exact' });
+  checkRoutes(input, result);
+  assert.equal(result.unassigned[0].reason, 'no_vehicle');
+  input.stops = [];
+  input.matrix = { nodeIds: ['D'], seconds: [[99]] };
+  input.vehicles = fixture([], [[99]]).vehicles;
+  checkRoutes(input, plan(input));
+  assert.equal(plan(input).totals.travelSeconds, 0);
+});
+
+test('small benchmark reaches the known optimum and improves on greedy', () => {
+  const done = run('benchmark', small);
+  assert.equal(done.status, 0, done.stderr);
+  const result = JSON.parse(done.stdout);
+  assert.equal(result.optimum.servedOrders, 6);
+  assert.equal(result.optimum.travelSeconds, 102);
+  assert.deepEqual(result.runs.map(row => row.travelGapSeconds), [18, 0, 0, 0, 0]);
+  assert.deepEqual(result.runs.map(row => row.unassignedGap), [0, 0, 0, 0, 0]);
+});
+
+test('every solver returns feasible and repeatable plans with fixed budgets', () => {
+  const withoutTime = result => {
+    const { solveMilliseconds, ...totals } = result.totals;
+    return { ...result, totals };
+  };
+  for (const input of [small, large]) {
+    for (const settings of input.comparison) {
+      const result = plan(input, settings);
+      checkRoutes(input, result);
+      assert.deepEqual(withoutTime(result), withoutTime(plan(input, settings)));
+    }
+  }
+  const done = run('benchmark', large);
+  assert.equal(done.status, 0, done.stderr);
+  const comparison = JSON.parse(done.stdout);
+  assert.equal(comparison.optimum, null);
+  assert.ok(comparison.runs.every(row => row.unassignedGap === null && row.travelGapSeconds === null));
+});
+
+test('CLI identifies invalid fields and leaves stdout empty', () => {
+  const examples = [
+    [input => { input.stops[1].id = input.stops[0].id; }, '$.stops[1].id'],
+    [input => { input.vehicles[1].id = input.vehicles[0].id; }, '$.vehicles[1].id'],
+    [input => { input.stops[1].shipmentId = input.stops[0].shipmentId; }, '$.stops[1].shipmentId'],
+    [input => { input.matrix.nodeIds.pop(); }, '$.matrix.nodeIds'],
+    [input => { input.matrix.seconds[0].pop(); }, '$.matrix.seconds[0]'],
+    [input => { input.matrix.seconds[0][1] = -1; }, '$.matrix.seconds[0][1]'],
+    [input => { delete input.stops[0].weightGrams; }, '$.stops[0].weightGrams'],
+    [input => { input.stops[0].windowStart = 500; }, '$.stops[0].windowEnd'],
+    [input => { input.vehicles[0].latestReturn = -1; }, '$.vehicles[0].latestReturn'],
+    [input => { input.settings = { algorithm: 'annealing', iterations: 8 }; }, '$.settings.seed'],
+  ];
+  for (const [mutate, path] of examples) {
+    const input = structuredClone(small);
+    mutate(input);
+    const done = run('solve', input);
+    assert.equal(done.status, 2, done.stderr);
+    assert.equal(done.stdout, '');
+    assert.ok(done.stderr.startsWith(path + ':'), done.stderr);
+  }
+  const oversized = run('solve', { ...large, settings: { algorithm: 'exact' } });
+  assert.equal(oversized.status, 2);
+  assert.match(oversized.stderr, /at most 9 stops and 8 vehicles/);
+});
+
+test('bounded ejection repair admits the remaining stop in the large annealing case', () => {
+  const settings = large.comparison.find(row => row.algorithm === 'annealing' && row.ejectionBudget);
+  const baseline = plan(large, { ...settings, ejectionBudget: 0 });
+  const repaired = plan(large, settings);
+  checkRoutes(large, repaired);
+  assert.equal(baseline.totals.servedOrders, 23);
+  assert.deepEqual(baseline.solver.ejection, { proposalsTested: 0, ordersAdded: 0 });
+  assert.equal(repaired.totals.servedOrders, 24);
+  assert.equal(repaired.solver.ejection.ordersAdded, 1);
+  assert.ok(repaired.solver.ejection.proposalsTested <= settings.ejectionBudget);
+  assert.ok(repaired.totals.travelSeconds > baseline.totals.travelSeconds);
+});
+
+function validate(inputFile, result) {
+  return spawnSync(process.execPath, ['dist/cli.js', 'validate', inputFile, '-'], {
+    input: JSON.stringify(result), encoding: 'utf8',
+  });
+}
+
+test('validate accepts real plans and reports independent errors for tampered plans', () => {
+  const result = plan(small);
+  const good = validate('cases/small.json', result);
+  assert.equal(good.status, 0, good.stderr);
+  assert.deepEqual(JSON.parse(good.stdout), { valid: true, issues: [] });
+  const [first, second] = result.routes;
+  first.stops[0].arrival++;
+  first.stops[0].serviceStart = 170;
+  first.returnTime = 210;
+  first.stops.push(...second.stops.splice(0, 1));
+  const omitted = second.stops.pop();
+  result.unassigned.push({ stopId: first.stops[0].stopId, shipmentId: 'unexpected' });
+  result.totals.travelSeconds = 0;
+  const bad = validate('cases/small.json', result);
+  assert.equal(bad.status, 1, bad.stderr);
+  const report = JSON.parse(bad.stdout);
+  assert.equal(report.valid, false);
+  for (const path of ['$.routes[0].stops[0].arrival', '$.routes[0].stops[0].serviceStart',
+    '$.routes[0].returnTime', '$.routes[0].loadGrams', '$.unassigned[0].stopId',
+    '$.unassigned[0].shipmentId', '$.totals.travelSeconds']) {
+    assert.ok(report.issues.some(issue => issue.path === path), path);
+  }
+  assert.ok(report.issues.some(issue => issue.message.includes('missing stop ' + JSON.stringify(omitted.stopId))));
+});
+
+test('generate and batch reproduce case seeds, quality and percentile summaries', () => {
+  const options = {
+    generation: { seed: 4294967295, stopCount: 6, vehicleCount: 2 },
+    comparison: [{ algorithm: 'greedy' }, { algorithm: 'exact' }],
+    caseCount: 2,
+    repeats: 3,
+  };
+  const generated = run('generate', options);
+  assert.equal(generated.status, 0, generated.stderr);
+  assert.equal(generated.stdout, run('generate', options).stdout);
+  const input = JSON.parse(generated.stdout);
+  assert.equal(input.stops.length, 6);
+  assert.equal(input.vehicles.length, 2);
+  checkRoutes(input, plan(input));
+
+  const done = run('batch', options);
+  assert.equal(done.status, 0, done.stderr);
+  const { cases, summary } = JSON.parse(done.stdout);
+  assert.deepEqual(cases.map(entry => entry.seed), [4294967295, 0]);
+  const greedy = plan(input).totals;
+  assert.equal(cases[0].runs[0].servedOrders, greedy.servedOrders);
+  assert.equal(cases[0].runs[0].travelSeconds, greedy.travelSeconds);
+  assert.ok(cases.every(entry => entry.runs[1].unassignedGap === 0 && entry.runs[1].travelGapSeconds === 0));
+  assert.equal(summary[0].totalOrders, 12);
+  for (const [i, entry] of summary.entries()) {
+    const samples = cases.flatMap(item => {
+      assert.equal(item.runs[i].solveMilliseconds.length, options.repeats);
+      return item.runs[i].solveMilliseconds;
+    }).sort((a, b) => a - b);
+    assert.equal(entry.solveMilliseconds.median, (samples[2] + samples[3]) / 2);
+    assert.equal(entry.solveMilliseconds.p95, samples[5]);
+    assert.equal(entry.servedRate, entry.servedOrders / entry.totalOrders);
+  }
+});
+
+test('later departure removes all removable wait without changing assignments or travel', () => {
+  const input = JSON.parse(readFileSync(new URL('../examples/logistics-case.json', import.meta.url), 'utf8'));
+  const early = plan(input, { ...input.settings, departurePolicy: 'earliest' });
+  const late = plan(input);
+  const schedule = late.routes[0];
+  assert.ok(early.totals.waitingSeconds > 0);
+  assert.equal(schedule.departure, early.routes[0].departure + early.totals.waitingSeconds);
+  assert.equal(schedule.returnTime, early.routes[0].returnTime);
+  assert.deepEqual(schedule.stops.map(stop => stop.stopId), early.routes[0].stops.map(stop => stop.stopId));
+  assert.equal(late.totals.servedOrders, early.totals.servedOrders);
+  assert.equal(late.totals.travelSeconds, early.totals.travelSeconds);
+  assert.equal(late.totals.waitingSeconds, 0);
+  assert.equal(validate('examples/logistics-case.json', late).status, 0);
+});
+
+test('waiting reduction is capped by the latest feasible departure for the route', () => {
+  const input = fixture([{ windowStart: 8, windowEnd: 12 }, { windowStart: 20, windowEnd: 25 }],
+    [[0, 3, 9], [6, 0, 2], [5, 8, 0]]);
+  const early = plan(input, { algorithm: 'exact' });
+  const late = plan(input, { algorithm: 'exact', departurePolicy: 'minimize-waiting' });
+  assert.equal(early.totals.waitingSeconds, 13);
+  assert.equal(late.totals.waitingSeconds, 4);
+  assert.equal(late.routes[0].departure, 9);
+  assert.equal(late.routes[0].stops[0].serviceStart, 12);
+  assert.equal(late.routes[0].stops[1].serviceStart, 20);
+  assert.equal(late.routes[0].returnTime, early.routes[0].returnTime);
+});

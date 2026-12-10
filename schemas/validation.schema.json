@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://route-planning.example/schemas/validation.schema.json",
+  "title": "Plan validation result",
+  "type": "object",
+  "properties": {
+    "valid": {
+      "type": "boolean"
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "message"
+        ]
+      }
+    }
+  },
+  "required": [
+    "valid",
+    "issues"
+  ],
+  "if": {
+    "properties": {
+      "valid": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "issues": {
+        "maxItems": 0
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "issues": {
+        "minItems": 1
+      }
+    }
+  }
+}

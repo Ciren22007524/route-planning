@@ -1,0 +1,11 @@
+{
+  "generation": { "seed": 42, "stopCount": 24, "vehicleCount": 5 },
+  "caseCount": 5,
+  "repeats": 3,
+  "comparison": [
+    { "algorithm": "greedy" },
+    { "algorithm": "2-opt", "iterations": 30 },
+    { "algorithm": "annealing", "iterations": 3000, "seed": 42, "temperature": 300, "cooling": 0.999, "ejectionBudget": 10000 },
+    { "algorithm": "tabu", "iterations": 40, "tenure": 6 }
+  ]
+}

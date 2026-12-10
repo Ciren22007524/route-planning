@@ -1,0 +1,209 @@
+import { seededRandom } from './random.js';
+import type { Problem, Settings } from './input.js';
+import { comparePlans, emptyRoutes, evaluateRoute, insert, makePlan, unassigned, type Plan } from './route.js';
+
+type Change = { vehicle: number; order: number[] };
+type Move = Change[];
+
+function applyMove(problem: Problem, plan: Plan, move: Move): Plan | null {
+  const routes = plan.routes.slice();
+  for (const change of move) {
+    const route = evaluateRoute(problem, change.vehicle, change.order);
+    if (!route) return null;
+    routes[change.vehicle] = route;
+  }
+  return makePlan(routes);
+}
+
+function* insertions(plan: Plan, pending: number[], vehicle: number): Generator<Move> {
+  const { order } = plan.routes[vehicle];
+  for (const stop of pending) {
+    for (let at = 0; at <= order.length; at++) {
+      yield [{ vehicle, order: insert(order, at, stop) }];
+    }
+  }
+}
+
+function* reversals(plan: Plan, vehicle: number): Generator<Move> {
+  const { order } = plan.routes[vehicle];
+  for (let start = 0; start < order.length; start++) {
+    for (let end = start + 2; end <= order.length; end++) {
+      yield [{ vehicle, order: [...order.slice(0, start), ...order.slice(start, end).reverse(), ...order.slice(end)] }];
+    }
+  }
+}
+
+function* relocations(plan: Plan, source: number, target: number): Generator<Move> {
+  const from = plan.routes[source].order;
+  const to = plan.routes[target].order;
+  for (let i = 0; i < from.length; i++) {
+    const shortened = [...from.slice(0, i), ...from.slice(i + 1)];
+    for (let at = 0; at <= to.length; at++) {
+      yield [{ vehicle: source, order: shortened }, { vehicle: target, order: insert(to, at, from[i]) }];
+    }
+  }
+}
+
+function* exchanges(plan: Plan, left: number, right: number): Generator<Move> {
+  const first = plan.routes[left].order;
+  const second = plan.routes[right].order;
+  for (let i = 0; i < first.length; i++) {
+    for (let j = 0; j < second.length; j++) {
+      const firstOrder = first.slice();
+      const secondOrder = second.slice();
+      firstOrder[i] = second[j];
+      secondOrder[j] = first[i];
+      yield [{ vehicle: left, order: firstOrder }, { vehicle: right, order: secondOrder }];
+    }
+  }
+}
+
+function* moves(plan: Plan, pending: number[]): Generator<Move> {
+  for (let left = 0; left < plan.routes.length; left++) {
+    yield* insertions(plan, pending, left);
+    yield* reversals(plan, left);
+    for (let right = left + 1; right < plan.routes.length; right++) {
+      yield* relocations(plan, left, right);
+      yield* relocations(plan, right, left);
+      yield* exchanges(plan, left, right);
+    }
+  }
+}
+
+export function greedy(problem: Problem): Plan {
+  let plan = makePlan(emptyRoutes(problem));
+  let pending = unassigned(problem, plan);
+  while (pending.length > 0) {
+    let next: Plan | null = null;
+    for (let vehicle = 0; vehicle < plan.routes.length; vehicle++) {
+      for (const move of insertions(plan, pending, vehicle)) {
+        const candidate = applyMove(problem, plan, move);
+        if (candidate && (!next || comparePlans(candidate, next) < 0)) next = candidate;
+      }
+    }
+    if (!next) break;
+    plan = next;
+    pending = unassigned(problem, plan);
+  }
+  return plan;
+}
+
+type ImprovementSettings = Exclude<Settings, { algorithm: 'greedy' | 'exact' }>;
+type SearchResult = { plan: Plan; iterations: number; reason: 'iteration_limit' | 'local_optimum' | 'no_admissible_neighbor' };
+
+function sampleMove(plan: Plan, pending: number[], random: () => number): Move | undefined {
+  const count = plan.routes.length;
+  if (!count) return undefined;
+  const first = Math.floor(random() * count);
+  const second = Math.floor(random() * count);
+  const kinds = [
+    () => insertions(plan, pending, first),
+    () => reversals(plan, first),
+    () => first === second ? reversals(plan, first) : relocations(plan, first, second),
+    () => first === second ? insertions(plan, pending, first) : exchanges(plan, first, second),
+  ];
+  const group = kinds[Math.floor(random() * kinds.length)]();
+  let selected: Move | undefined;
+  let seen = 0;
+  for (const move of group) {
+    if (random() < 1 / ++seen) selected = move;
+  }
+  return selected;
+}
+
+function anneal(problem: Problem, initial: Plan, settings: Extract<Settings, { algorithm: 'annealing' }>): SearchResult {
+  const random = seededRandom(settings.seed);
+  let current = initial;
+  let best = initial;
+  let pending = unassigned(problem, current);
+  let temperature = settings.temperature;
+  for (let iteration = 0; iteration < settings.iterations; iteration++) {
+    const move = sampleMove(current, pending, random);
+    const candidate = move && applyMove(problem, current, move);
+    if (candidate) {
+      const comparison = comparePlans(candidate, current);
+      // Every insertion improves the primary objective. Other moves preserve the served count.
+      if (comparison <= 0 || random() < Math.exp(-(candidate.travel - current.travel) / temperature)) {
+        if (candidate.served !== current.served) pending = unassigned(problem, candidate);
+        current = candidate;
+        if (comparePlans(current, best) < 0) best = current;
+      }
+    }
+    temperature = Math.max(Number.MIN_VALUE, temperature * settings.cooling);
+  }
+  return { plan: best, iterations: settings.iterations, reason: 'iteration_limit' };
+}
+
+function signature(plan: Plan): string {
+  return JSON.stringify(plan.routes.map(route => route.order));
+}
+
+export function improve(problem: Problem, initial: Plan, settings: ImprovementSettings): SearchResult {
+  if (settings.algorithm === 'annealing') return anneal(problem, initial, settings);
+  let current = initial;
+  let best = initial;
+  let pending = unassigned(problem, current);
+  const tabu = new Map<string, number>();
+  for (let iteration = 0; iteration < settings.iterations; iteration++) {
+    for (const [key, expires] of tabu) {
+      if (expires > iteration) break;
+      tabu.delete(key);
+    }
+    let next: Plan | null = null;
+    for (const move of moves(current, pending)) {
+      const candidate = applyMove(problem, current, move);
+      if (!candidate || (next && comparePlans(candidate, next) >= 0)) continue;
+      if (settings.algorithm === '2-opt' && comparePlans(candidate, current) >= 0) continue;
+      if (settings.algorithm === 'tabu' && tabu.has(signature(candidate)) && comparePlans(candidate, best) >= 0) continue;
+      next = candidate;
+    }
+    if (!next) {
+      return { plan: best, iterations: iteration + 1,
+        reason: settings.algorithm === '2-opt' ? 'local_optimum' : 'no_admissible_neighbor' };
+    }
+    if (settings.algorithm === 'tabu') {
+      const key = signature(current);
+      tabu.delete(key);
+      tabu.set(key, iteration + settings.tenure + 1);
+    }
+    if (next.served !== current.served) pending = unassigned(problem, next);
+    current = next;
+    if (comparePlans(current, best) < 0) best = current;
+  }
+  return { plan: best, iterations: settings.iterations, reason: 'iteration_limit' };
+}
+
+export function repair(problem: Problem, initial: Plan, budget: number) {
+  let plan = initial;
+  let proposals = 0;
+  while (proposals < budget) {
+    let best: Plan | undefined;
+    search: for (const pending of unassigned(problem, plan)) {
+      for (const [source, route] of plan.routes.entries()) {
+        for (const [position, displaced] of route.order.entries()) {
+          const shortened = route.order.filter((_, i) => i !== position);
+          for (let at = 0; at <= shortened.length; at++) {
+            const replacement = insert(shortened, at, pending);
+            // Only evaluate the final orders. A temporary removal can break a directed route.
+            for (const [target, targetRoute] of plan.routes.entries()) {
+              const destination = target === source ? replacement : targetRoute.order;
+              for (let to = 0; to <= destination.length; to++) {
+                if (proposals === budget) break search;
+                proposals++;
+                const relocated = insert(destination, to, displaced);
+                const move = target === source
+                  ? [{ vehicle: source, order: relocated }]
+                  : [{ vehicle: source, order: replacement }, { vehicle: target, order: relocated }];
+                const candidate = applyMove(problem, plan, move);
+                if (candidate && (!best || comparePlans(candidate, best) < 0)) best = candidate;
+              }
+            }
+          }
+        }
+      }
+    }
+    if (!best) break;
+    plan = best;
+  }
+  return { plan, proposals, ordersAdded: plan.served - initial.served };
+}

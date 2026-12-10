@@ -1,0 +1,104 @@
+# route-planning
+
+TypeScript 配送路線規劃 CLI，適用於單一配送中心、多台異質車輛，以及有載重限制、硬時間窗的配送案例。先最大化配送筆數，再最小化包含出倉及返倉的總行車秒數。等待時間、服務時間、使用車輛數獨立統計。
+
+## 安裝與執行
+
+需要 Node.js 22 以上與 npm。CLI 執行時只使用 Node.js 內建模組。
+
+```sh
+npm ci
+npm run build
+node dist/cli.js solve cases/small.json
+npm test
+```
+
+`solve` 讀取 `settings` 並輸出完整計畫。`benchmark` 依序執行 `comparison` 中的設定並輸出各次統計。所有子指令都接受 `-` 從 stdin 讀入一個檔案。stdout 為單一 JSON 文件。指令、檔案或案例輸入錯誤以純文字寫入 stderr，結束碼為 2。案例欄位錯誤的格式是 `<JSON 路徑>: <訊息>`。
+
+## 案例格式
+
+| 欄位 | 內容 |
+| --- | --- |
+| `depot.id` | 配送中心節點 ID |
+| `vehicles[]` | `id`、`capacityGrams`、`earliestDeparture`、`latestReturn` |
+| `stops[]` | `id`、`weightGrams`、`windowStart`、`windowEnd`、`serviceSeconds`、選填 `shipmentId` |
+| `matrix.nodeIds` | 配送中心及所有停靠點，各出現一次，順序可自訂 |
+| `matrix.seconds[i][j]` | 從 `nodeIds[i]` 到 `nodeIds[j]` 的行車秒數。接受非對稱矩陣及不滿足三角不等式的矩陣 |
+| `settings` | `solve` 使用的單組參數 |
+| `comparison[]` | `benchmark` 使用的參數列表 |
+
+重量使用整數公克。行車、服務及等待使用整數秒。時間窗及班次欄位是相對案例起點的非負整數秒，案例起點及時區由整合端管理。服務開始可等於時間窗的任一端點，返倉可等於班次結束。每條使用中的路線預設從該車的最早出發時間開始，提早抵達時在停靠點等待。可個別為求解設定指定 `departurePolicy: "minimize-waiting"`。
+
+車輛 ID 在車隊內唯一。配送中心及停靠點使用同一組節點 ID。填入的託運單 ID 必須唯一。缺少 `weightGrams` 會回報輸入錯誤。輸入整數與規劃所需的累計量須落在 JavaScript 安全整數範圍。
+
+## 求解與搜尋預算
+
+| `algorithm` | 參數 | 行為 |
+| --- | --- | --- |
+| `greedy` | 無 | 每輪在所有尚未排入的停靠點中選擇可行且總行車時間增加最少的插入 |
+| `2-opt` | `iterations` | 每輪選出最佳的嚴格改善。掃描單車區間反轉、跨車搬移、交換及未排入停靠點的插入 |
+| `annealing` | `iterations`、`seed`、`temperature`、`cooling` | 每輪以固定種子的亂數取樣一個鄰域提案。可行且改善配送筆數的提案直接採用，同配送數的較差提案依行車秒數差及當前溫度決定接受機率 |
+| `tabu` | `iterations`、`tenure` | 每輪選出最佳可行鄰居，可接受較差解。最近離開的計畫在指定輪數內為禁忌，刷新歷史最佳時可破例 |
+| `exact` | 無 | 最多 9 個停靠點、8 台車。逐車窮舉可行停靠順序，保留各停靠點集合的最低行車成本，再以集合動態規劃組合互斥路線並證明最佳值 |
+
+改善演算法都從相同的貪婪解起跑，重算所有受到移動影響的路線，並輸出搜尋中保留的最佳可行解。固定迭代預算包含因不可行或無可用提案而未移動的輪次，也包含區域搜尋最後一次無改善的掃描。`iterations` 為 0 至 1,000,000 的整數，0 會回傳初始貪婪解。`seed` 為 0 至 4,294,967,295 的整數，`temperature` 為正數，`cooling` 介於 0（不含）和 1（含），`tenure` 為 1 至 1,000,000 的整數。
+
+### 多步重排與延後出車
+
+2-opt、模擬退火與禁忌搜尋接受選填整數 `ejectionBudget`，範圍 0 至 1,000,000。主搜尋結束後，重排可先移出一筆已排訂單，再把未排入訂單和移出的訂單插回一至兩台車。只評估兩筆都插回後的完整路線，最後保留增加排入筆數的可行方案。預算以完整提案數計算。輸出 `solver.ejection` 記錄 `proposalsTested` 和 `ordersAdded`，`terminationReason` 仍描述主搜尋。省略此欄位時跳過重排。這項功能可探索一次移出一筆的鄰域，排入率仍取決於初始方案與預算。
+
+所有演算法都接受 `departurePolicy`。預設 `earliest` 依各車最早出發時間排程。`minimize-waiting` 在路線確定後向後計算最遲可行出發時間，再選出可達到最少等待的最早出發時間。它維持停靠順序、排入筆數和行車時間。有上游時間窗限制時，部分等待仍會保留。
+
+## 輸出與比較
+
+`routes` 依車輛輸入順序列出。使用中的車輛包含出發、返倉、總載重及依服務順序排列的停靠明細。未使用車輛的出發與返倉欄位為 `null`，停靠清單為空。`unassigned` 逐筆列出未排入停靠點及原因。無車、超重、時間窗不可達與無法準時返倉須有必要條件作為證據。時間判定使用有方向的最短行車時間作為下界，以免直接路段較慢時誤判。精確求解另可辨識經窮舉證明無法出現在任何可行路線的停靠點。`not_in_current_plan` 表示「未排入目前方案」。
+
+`solver` 記錄演算法設定、實際迭代數及終止原因。`totals` 含配送筆數、未排入筆數、行車秒數、等待秒數、服務秒數、車輛使用數和求解毫秒數。耗時包括初始解及搜尋，每次執行會變動。
+
+```sh
+node dist/cli.js benchmark cases/small.json
+node dist/cli.js benchmark cases/large.json
+```
+
+同一案例可重跑上列指令，也可將相同參數重複放入 `comparison`，在單次指令內取得多次耗時。演算法的每輪工作量不同，請以輸出的實際耗時比較。
+
+| 案例 | 演算法 | 排入／總筆數 | 行車秒數 |
+| --- | --- | ---: | ---: |
+| 小型 | 貪婪 | 6／6 | 120 |
+| 小型 | 2-opt、模擬退火、禁忌搜尋、精確 | 6／6 | 102 |
+| 大型 | 貪婪 | 23／24 | 8634 |
+| 大型 | 2-opt、禁忌搜尋 | 23／24 | 7993 |
+| 大型 | 模擬退火 | 23／24 | 8578 |
+| 大型 | 模擬退火加多步重排 | 24／24 | 9963 |
+
+小型案例的最佳計畫可用兩條路線驗算，`D → B → E → G → D` 與 `D → A → C → F → D`。貪婪多用 18 秒，相對最佳值約高 17.65%。大型案例的最佳值未知。`benchmark` 有精確最佳值時先報告 `unassignedGap`，配送筆數相同才填入 `travelGapSeconds`。最佳行車時間為零時，`travelGapPercent` 為 `null`。未執行精確求解時，`optimum` 與各項差距均為 `null`。
+
+## 多案例批次比較
+
+```sh
+node dist/cli.js generate cases/batch.json > /tmp/route-case.json
+node dist/cli.js solve /tmp/route-case.json
+node dist/cli.js batch cases/batch.json
+```
+
+`generation` 設定 `seed`、`stopCount` 和 `vehicleCount`。`generate` 依該種子輸出一份可直接求解的案例。`batch` 依序用種子加一產生 `caseCount` 組案例，並以相同設定重複量測 `repeats` 次。每案列出使用的種子、排入筆數、行車秒數、可計算的最佳值差距與每次量測耗時。各設定的摘要含總排入率、總行車秒數、耗時中位數與採 nearest-rank 的第 95 百分位。先比較排入率，再比較同排入筆數下的行車時間。
+
+`caseCount` 預設 5，範圍 1 至 100。`repeats` 預設 3，範圍 1 至 30。每次批次最多 3,000 次求解。省略 `comparison` 時使用四個近似演算法的預設設定。需取得已證明的差距時，可在符合精確求解規模的案例中加入 `exact`。
+
+## Logistics-Service 串接
+
+Logistics-Service 可用 JSON 交換資料，並以 `shipmentId` 對應託運單。整合端提供包裹重量、結構化配送時間窗、服務時間與有向道路行車時間矩陣，並處理地址轉換與缺漏重量。`preferred_time_slot` 由整合端依業務規則轉成配送時間窗。`scheduled_pickup_at` 屬於預約取件時間。
+
+CLI 只產生試算計畫。正式串接時須由雙方確認適用的託運單、車隊與倉庫資料來源，以及確認和發佈配送計畫的責任歸屬。
+
+
+### 交換範例與驗證
+
+```sh
+node dist/cli.js solve examples/logistics-case.json > /tmp/logistics-plan.json
+node dist/cli.js validate examples/logistics-case.json /tmp/logistics-plan.json
+```
+
+也可直接檢查隨附的 `examples/logistics-plan.json`。驗證器依原案例獨立核對訂單是否恰好出現一次、託運單對應、車輛載重、各段有向行車時間、時間窗、返倉期限與統計。合法計畫回傳 `{"valid":true,"issues":[]}`，結束碼為 0。違反規則的計畫回傳 `valid: false` 和逐項 `path`、`message`，結束碼為 1。驗證涵蓋計畫的可行性與統計一致性。最佳值證明由 `exact` 提供。
+
+`schemas/` 內的 JSON Schema 採 Draft 2020-12，涵蓋案例、規劃結果、驗證結果與批次選項。使用外部驗證器時，請一起註冊各 schema，讓它可解析跨檔案參照。呼叫 `solve` 須提供 `settings`，呼叫 `benchmark` 須提供 `comparison`。矩陣大小與節點集合是否一致、ID 是否唯一，以及時間區間是否合法，均由 CLI 檢查。

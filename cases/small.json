@@ -1,0 +1,117 @@
+{
+  "depot": {
+    "id": "D"
+  },
+  "vehicles": [
+    {
+      "id": "van-1",
+      "capacityGrams": 3000,
+      "earliestDeparture": 0,
+      "latestReturn": 200
+    },
+    {
+      "id": "van-2",
+      "capacityGrams": 3000,
+      "earliestDeparture": 3,
+      "latestReturn": 200
+    }
+  ],
+  "stops": [
+    {
+      "id": "A",
+      "shipmentId": "synthetic-A",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "B",
+      "shipmentId": "synthetic-B",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "C",
+      "shipmentId": "synthetic-C",
+      "weightGrams": 1000,
+      "windowStart": 30,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "E",
+      "shipmentId": "synthetic-E",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "F",
+      "shipmentId": "synthetic-F",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "G",
+      "shipmentId": "synthetic-G",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    }
+  ],
+  "matrix": {
+    "nodeIds": [
+      "D",
+      "A",
+      "B",
+      "C",
+      "E",
+      "F",
+      "G"
+    ],
+    "seconds": [
+      [0, 14, 9, 15, 6, 19, 17],
+      [23, 0, 13, 1, 16, 5, 40],
+      [12, 7, 0, 6, 5, 10, 29],
+      [24, 1, 12, 0, 17, 4, 41],
+      [7, 8, 3, 9, 0, 13, 24],
+      [32, 9, 20, 8, 25, 0, 49],
+      [13, 27, 22, 28, 19, 32, 0]
+    ]
+  },
+  "settings": {
+    "algorithm": "2-opt",
+    "iterations": 40
+  },
+  "comparison": [
+    {
+      "algorithm": "greedy"
+    },
+    {
+      "algorithm": "2-opt",
+      "iterations": 40
+    },
+    {
+      "algorithm": "annealing",
+      "iterations": 1500,
+      "seed": 42,
+      "temperature": 15,
+      "cooling": 0.997
+    },
+    {
+      "algorithm": "tabu",
+      "iterations": 40,
+      "tenure": 5
+    },
+    {
+      "algorithm": "exact"
+    }
+  ]
+}

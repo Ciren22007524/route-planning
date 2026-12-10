@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://route-planning.example/schemas/plan.schema.json",
+  "title": "Route plan result",
+  "type": "object",
+  "properties": {
+    "depotId": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "solver": {
+      "allOf": [
+        {
+          "$ref": "case.schema.json#/$defs/settings"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "iterationsExecuted": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "terminationReason": {
+              "enum": [
+                "optimal_proven",
+                "no_feasible_insertion",
+                "iteration_limit",
+                "local_optimum",
+                "no_admissible_neighbor"
+              ]
+            },
+            "ejection": {
+              "type": "object",
+              "properties": {
+                "proposalsTested": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000
+                },
+                "ordersAdded": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "proposalsTested",
+                "ordersAdded"
+              ]
+            }
+          },
+          "required": [
+            "iterationsExecuted",
+            "terminationReason"
+          ]
+        }
+      ]
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "vehicleId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "departure": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "returnTime": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loadGrams": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "travelSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "waitingSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "serviceSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "stops": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "stopId": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "shipmentId": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "arrival": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "serviceStart": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "departure": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "waitingSeconds": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "stopId",
+                "arrival",
+                "serviceStart",
+                "departure",
+                "waitingSeconds"
+              ]
+            }
+          }
+        },
+        "required": [
+          "vehicleId",
+          "departure",
+          "returnTime",
+          "loadGrams",
+          "travelSeconds",
+          "waitingSeconds",
+          "serviceSeconds",
+          "stops"
+        ]
+      }
+    },
+    "unassigned": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "stopId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "shipmentId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "reason": {
+            "enum": [
+              "no_vehicle",
+              "exceeds_vehicle_capacity",
+              "time_window_unreachable",
+              "shift_return_unreachable",
+              "proven_infeasible",
+              "not_in_current_plan"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stopId",
+          "reason",
+          "message"
+        ]
+      }
+    },
+    "totals": {
+      "type": "object",
+      "properties": {
+        "servedOrders": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unassignedOrders": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "travelSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "waitingSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "serviceSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "vehiclesUsed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "solveMilliseconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "servedOrders",
+        "unassignedOrders",
+        "travelSeconds",
+        "waitingSeconds",
+        "serviceSeconds",
+        "vehiclesUsed",
+        "solveMilliseconds"
+      ]
+    }
+  },
+  "required": [
+    "depotId",
+    "solver",
+    "routes",
+    "unassigned",
+    "totals"
+  ]
+}
