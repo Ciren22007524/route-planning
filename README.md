@@ -216,3 +216,29 @@ node dist/cli.js slack examples/revision-next.json /tmp/route-revised-plan.json
 `locks` 列出實際保留的鎖定。`diff` 報告兩案的新增、移除、停靠點改名及排程變動，並搭配 `vehicles` 顯示車隊異動。`plan` 是可單獨驗證的新版試算計畫。已釋放承諾會以一般訂單條件參與試算。
 
 `slack` 先驗證輸入計畫，再列出每台使用車輛還可延幾秒出發、按現在的時刻表返倉後還剩幾秒，以及每站兩種餘裕。**時間窗餘裕**是排定服務開始至本站關窗的時間差。**下游餘裕**是在停靠順序固定、可吸收後續等待時間的條件下，此站服務最多可延後多久，仍能滿足後續時間窗及返倉期限。各站餘裕是單點估算，不能累加。未使用車輛的出車與返倉餘裕回傳 `null`。
+
+## 出車前檢查與延誤模擬
+
+```sh
+node dist/cli.js preflight examples/logistics-case.json examples/logistics-plan.json examples/route-locks.json
+node dist/cli.js simulate-delays examples/logistics-case.json examples/logistics-plan.json examples/dispatch-delays.json
+```
+
+`preflight` 核對計畫可行性，並依選填的鎖定檔逐筆檢查未排入的鎖定訂單、換車和相對順序違反。完整報告也會列出一般未排入訂單、出車或返倉餘裕為零的車輛，以及下游餘裕為零的停靠點。可從 `revise` 或 `replan` 的結果擷取 `locks` 欄位，使用符合目前案例的鎖定檔。
+
+| 狀態 | 意義 | 結束碼 |
+| --- | --- | --- |
+| `clear` | 計畫可行，已提供的鎖定均符合，且無上述複核事項 | 0 |
+| `review` | 計畫與鎖定檢查通過，有未排入或零餘裕事項需要複核 | 0 |
+| `blocked` | 計畫不可行，或違反已提供的鎖定 | 1 |
+
+如果計畫無法通過可行性檢查，鎖定比對及餘裕計算沒有可靠依據，報告回傳 `locks.checked: false` 與 `review: null`。無法讀取檔案、JSON 格式錯誤、案例無效或鎖定檔本身無效，結束碼為 2。這是 CLI 檢查結果，正式發佈與例外核准由整合端管理。
+
+`simulate-delays` 使用已驗證的計畫。每個有唯一名稱的情境從原計畫獨立開始，保留原車輛、停靠順序、行車時間和計畫服務開始時間。延誤會先吸收可用的計畫等待，再傳到後續停靠點。每檔可提供 1 至 50 個情境，每個情境可提供 1 至 100 個事件。秒數使用正整數，同一目標的重複事件會累加。
+
+| 事件 | 欄位 |
+| --- | --- |
+| `departure_delay` | 使用中的 `vehicleId`、延後出車秒數 `seconds` |
+| `service_overrun` | 已排入的 `stopId`、額外服務秒數 `seconds` |
+
+輸出包含受影響車輛的新時刻、相對原計畫的延誤、各站超過關窗的秒數，以及各車超過返倉期限的秒數。正常完成試算時結束碼為 0，逾時情形由 JSON 結果呈現。範例第二個情境的結果為一站逾時 300 秒、一台車晚返倉 120 秒。`schemas/delay-scenarios.schema.json` 可用來驗證情境格式。

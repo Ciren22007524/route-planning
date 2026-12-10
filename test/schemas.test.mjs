@@ -11,7 +11,7 @@ function json(path) {
 
 test('draft 2020-12 schemas validate committed examples and generated plans', () => {
   const validator = new Ajv2020({ allErrors: true });
-  for (const name of ['case', 'plan', 'batch-options', 'validation', 'route-locks']) {
+  for (const name of ['case', 'plan', 'batch-options', 'validation', 'route-locks', 'delay-scenarios']) {
     validator.addSchema(json('schemas/' + name + '.schema.json'), name);
   }
   function check(name, value) {
@@ -25,6 +25,7 @@ test('draft 2020-12 schemas validate committed examples and generated plans', ()
   check('route-locks', json('examples/route-locks.json'));
   check('route-locks', json('examples/revision-locks.json'));
   check('route-locks', { locks: [] });
+  check('delay-scenarios', json('examples/dispatch-delays.json'));
   check('validation', { valid: true, issues: [] });
   check('validation', { valid: false, issues: [{ path: '$.routes', message: 'missing vehicle' }] });
   const input = json('cases/large.json');

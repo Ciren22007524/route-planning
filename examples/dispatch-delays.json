@@ -1,0 +1,17 @@
+{
+  "scenarios": [
+    {
+      "name": "second-stop-overrun",
+      "events": [
+        { "type": "service_overrun", "stopId": "stop-b", "seconds": 600 }
+      ]
+    },
+    {
+      "name": "late-departure-and-service",
+      "events": [
+        { "type": "departure_delay", "vehicleId": "van-01", "seconds": 1500 },
+        { "type": "service_overrun", "stopId": "stop-b", "seconds": 900 }
+      ]
+    }
+  ]
+}

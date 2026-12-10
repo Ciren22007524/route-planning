@@ -10,6 +10,8 @@ import { diffPlans } from './diff.js';
 import { replan } from './replan.js';
 import { revise } from './revise.js';
 import { reportSlack } from './slack.js';
+import { preflight } from './preflight.js';
+import { simulateDelays } from './delay.js';
 import { validatePlan } from './validate.js';
 
 const usage = 'Usage: route-planning solve <case.json|->\n' +
@@ -23,7 +25,9 @@ const usage = 'Usage: route-planning solve <case.json|->\n' +
   '       route-planning diff <case.json|-> <before.json|-> <after.json|->\n' +
   '       route-planning replan <case.json|-> <reference.json|-> <locks.json|->\n' +
   '       route-planning revise <previous-case.json|-> <next-case.json|-> <reference.json|-> <locks.json|->\n' +
-  '       route-planning slack <case.json|-> <plan.json|->';
+  '       route-planning slack <case.json|-> <plan.json|->\n' +
+  '       route-planning preflight <case.json|-> <plan.json|-> [locks.json|->]\n' +
+  '       route-planning simulate-delays <case.json|-> <plan.json|-> <scenarios.json|->';
 
 function readJson(file: string): unknown {
   let raw: string;
@@ -53,6 +57,18 @@ function main(args: string[]): void {
     const previous = parseProblem(readJson(file));
     const { problem, settings } = parseCase(readJson(planFile));
     writeJson(revise(previous, problem, settings, readJson(mode), readJson(locksFile)));
+    return;
+  }
+  if (command === 'preflight' && (args.length === 3 || args.length === 4) &&
+      args.filter(arg => arg === '-').length <= 1) {
+    const problem = parseProblem(readJson(file));
+    const report = preflight(problem, readJson(planFile), mode === undefined ? undefined : readJson(mode));
+    writeJson(report);
+    if (report.status === 'blocked') process.exitCode = 1;
+    return;
+  }
+  if (command === 'simulate-delays' && args.length === 4 && args.filter(arg => arg === '-').length <= 1) {
+    writeJson(simulateDelays(parseProblem(readJson(file)), readJson(planFile), readJson(mode)));
     return;
   }
   if (command === 'slack' && args.length === 3 && (file !== '-' || planFile !== '-')) {

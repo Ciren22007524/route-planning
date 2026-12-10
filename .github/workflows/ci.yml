@@ -38,3 +38,5 @@ jobs:
           node -e 'console.log(JSON.stringify(require(process.argv[1]).plan))' "$revision" > "$revised"
           node dist/cli.js validate examples/revision-next.json "$revised"
           node dist/cli.js slack examples/revision-next.json "$revised"
+          node dist/cli.js preflight examples/logistics-case.json "$plan" examples/route-locks.json
+          node dist/cli.js simulate-delays examples/logistics-case.json "$plan" examples/dispatch-delays.json

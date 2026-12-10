@@ -10,6 +10,8 @@ import { diffPlans } from '../dist/diff.js';
 import { replan } from '../dist/replan.js';
 import { revise } from '../dist/revise.js';
 import { reportSlack } from '../dist/slack.js';
+import { preflight } from '../dist/preflight.js';
+import { simulateDelays } from '../dist/delay.js';
 
 const small = JSON.parse(readFileSync(new URL('../cases/small.json', import.meta.url), 'utf8'));
 const large = JSON.parse(readFileSync(new URL('../cases/large.json', import.meta.url), 'utf8'));
@@ -557,4 +559,84 @@ test('large revisions try alternative orders and label unconfirmed release expli
   const blocked = parseCase(next);
   const report = revise(previous, blocked.problem, blocked.settings, baseline, locks);
   assert.equal(report.commitments[1].reason, 'feasibility_unconfirmed');
+});
+
+test('preflight lists every applicable lock violation and keeps review warnings visible', () => {
+  const input = fixture([{ windowStart: 8 }, { windowStart: 15, windowEnd: 15 }, { weightGrams: 2000 }],
+    [[0, 3, 12, 12], [12, 0, 5, 12], [4, 11, 0, 12], [12, 12, 12, 0]], { latestReturn: 21 });
+  input.vehicles.push({ ...input.vehicles[0], id: 'unused', capacityGrams: 0 });
+  const { problem } = parseCase(input);
+  const result = plan(input, { algorithm: 'exact' });
+  const report = preflight(problem, result);
+  assert.equal(report.status, 'review');
+  assert.deepEqual(report.review.zeroReturnSlackVehicles, ['V']);
+  assert.ok(report.review.zeroDownstreamSlackStops.some(stop => stop.stopId === '1'));
+  assert.deepEqual(report.review.unassigned.map(stop => stop.stopId), ['3']);
+  const locked = preflight(problem, result, { locks: [
+    { vehicleId: 'V', stopIds: ['2', '1', '3'], preserveOrder: true },
+  ] });
+  assert.equal(locked.status, 'blocked');
+  assert.deepEqual(locked.locks.issues.map(issue => [issue.code, issue.stopId]), [
+    ['relative_order', '1'], ['unassigned', '3'],
+  ]);
+  assert.deepEqual(locked.review, report.review);
+  const moved = preflight(problem, result, { locks: [{ vehicleId: 'unused', stopIds: ['2'] }] });
+  assert.deepEqual(moved.locks.issues.map(issue => [issue.code, issue.actualVehicleId]), [['wrong_vehicle', 'V']]);
+});
+
+test('preflight CLI distinguishes passed checks, invalid plans, and invalid lock files', () => {
+  const input = 'examples/logistics-case.json';
+  const stored = 'examples/logistics-plan.json';
+  function check(args, payload) {
+    return spawnSync(process.execPath, ['dist/cli.js', 'preflight', ...args], {
+      input: JSON.stringify(payload), encoding: 'utf8',
+    });
+  }
+  const good = check([input, stored, 'examples/route-locks.json']);
+  assert.equal(good.status, 0, good.stderr);
+  assert.equal(JSON.parse(good.stdout).status, 'clear');
+  const invalid = check([input, '-', 'examples/route-locks.json'], {});
+  assert.equal(invalid.status, 1, invalid.stderr);
+  assert.equal(JSON.parse(invalid.stdout).locks.checked, false);
+  assert.equal(JSON.parse(invalid.stdout).review, null);
+  const malformed = check([input, stored, '-'], { locks: [{ vehicleId: 'missing', stopIds: ['stop-a'] }] });
+  assert.equal(malformed.status, 2);
+  assert.match(malformed.stderr, /locks\[0\]\.vehicleId/);
+});
+
+test('delay scenarios absorb waiting, accumulate repeated events, and distinguish lateness from delay', () => {
+  const input = fixture([{ windowStart: 8 }, { windowStart: 15, windowEnd: 15 }],
+    [[0, 3, 12], [12, 0, 5], [4, 11, 0]], { latestReturn: 25 });
+  const { problem } = parseCase(input);
+  const result = plan(input, { algorithm: 'exact' });
+  const departure = seconds => ({ type: 'departure_delay', vehicleId: 'V', seconds });
+  const service = (stopId, seconds) => ({ type: 'service_overrun', stopId, seconds });
+  const report = simulateDelays(problem, result, { scenarios: [
+    { name: 'absorbed', events: [departure(5)] },
+    { name: 'exact return deadline', events: [departure(6), service('1', 1), service('1', 2)] },
+    { name: 'late return', events: [service('1', 6), service('2', 2)] },
+  ] });
+  const [absorbed, exact, late] = report.scenarios;
+  assert.deepEqual(absorbed.routes[0].stops.map(stop => [stop.arrivalDelaySeconds, stop.serviceStartDelaySeconds]), [[5, 0], [0, 0]]);
+  assert.equal(absorbed.routes[0].returnDelaySeconds, 0);
+  assert.equal(exact.routes[0].stops[0].serviceOverrunSeconds, 3);
+  assert.equal(exact.routes[0].stops[1].windowLateSeconds, 4);
+  assert.equal(exact.routes[0].returnDelaySeconds, 4);
+  assert.equal(exact.routes[0].returnLateSeconds, 0);
+  assert.deepEqual(late.totals, {
+    affectedVehicles: 1, lateStops: 1, lateReturns: 1, maxStopLatenessSeconds: 6, maxReturnLatenessSeconds: 4,
+  });
+  assert.equal(late.routes[0].departureDelaySeconds, 0);
+  assert.ok(report.scenarios.every(scenario => scenario.routes[0].stops.map(stop => stop.stopId).join(',') === '1,2'));
+});
+
+test('delay validation rejects idle routes, unassigned stops, and overflowing timestamps', () => {
+  const input = fixture([{}, { weightGrams: 2000 }], [[0, 3, 12], [12, 0, 5], [4, 11, 0]]);
+  input.vehicles.push({ ...input.vehicles[0], id: 'idle', capacityGrams: 0 });
+  const { problem } = parseCase(input);
+  const result = plan(input);
+  const simulate = event => simulateDelays(problem, result, { scenarios: [{ name: 'test', events: [event] }] });
+  assert.throws(() => simulate({ type: 'departure_delay', vehicleId: 'idle', seconds: 1 }), /events\[0\]\.vehicleId/);
+  assert.throws(() => simulate({ type: 'service_overrun', stopId: '2', seconds: 1 }), /events\[0\]\.stopId/);
+  assert.throws(() => simulate({ type: 'departure_delay', vehicleId: 'V', seconds: Number.MAX_SAFE_INTEGER }), /safe integer range/);
 });

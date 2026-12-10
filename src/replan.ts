@@ -44,23 +44,51 @@ export function readLocks(problem: Problem, value: unknown, allowEmpty = false) 
   return { rules, groups, stops };
 }
 
+type LockViolation = {
+  groupIndex: number;
+  stopId: string;
+  vehicleId: string;
+  code: 'unassigned' | 'wrong_vehicle' | 'relative_order';
+  actualVehicleId?: string;
+  previousStopId?: string;
+};
+
+export function checkLocks(plan: ReturnType<typeof solve>, groups: ReturnType<typeof readLocks>['groups']): LockViolation[] {
+  const actual = new Map(plan.routes.flatMap(route => route.stops.map((stop, position) =>
+    [stop.stopId, { vehicleId: route.vehicleId, position }] as const)));
+  const violations: LockViolation[] = [];
+  for (const [groupIndex, group] of groups.entries()) {
+    let latest: { stopId: string; position: number } | undefined;
+    for (const stopId of group.stopIds) {
+      const visit = actual.get(stopId);
+      const identity = { groupIndex, stopId, vehicleId: group.vehicleId };
+      if (!visit) {
+        violations.push({ ...identity, code: 'unassigned' });
+      } else if (visit.vehicleId !== group.vehicleId) {
+        violations.push({ ...identity, code: 'wrong_vehicle', actualVehicleId: visit.vehicleId });
+      } else if (group.preserveOrder) {
+        if (latest && visit.position <= latest.position) {
+          violations.push({ ...identity, code: 'relative_order', previousStopId: latest.stopId });
+        } else {
+          latest = { stopId, position: visit.position };
+        }
+      }
+    }
+  }
+  return violations;
+}
+
 export function readReferenceLocks(problem: Problem, original: unknown, value: unknown, allowEmpty = false) {
   const { rules, groups, stops } = readLocks(problem, value, allowEmpty);
   const originalPlan = readValidatedPlan(problem, original, 'reference');
   const originalRoutes = new Map(originalPlan.routes.map(route => [route.vehicleId, route]));
-  for (const [i, group] of groups.entries()) {
-    const listed = originalRoutes.get(group.vehicleId)!.stops.map(stop => stop.stopId);
-    let previous = -1;
-    for (const stop of group.stopIds) {
-      const position = listed.indexOf(stop);
-      if (position < 0 || (group.preserveOrder && position <= previous)) {
-        throw new InputError('$.locks[' + i + ']: reference does not satisfy ' +
-          (position < 0 ? 'vehicle assignment' : 'relative order') + ' for ' +
-          JSON.stringify(group.stopIds) + ' on vehicle ' + JSON.stringify(group.vehicleId) +
-          ' (at stop ' + JSON.stringify(stop) + ')');
-      }
-      previous = position;
-    }
+  const first = checkLocks(originalPlan, groups)[0];
+  if (first) {
+    const group = groups[first.groupIndex];
+    throw new InputError('$.locks[' + first.groupIndex + ']: reference does not satisfy ' +
+      (first.code === 'relative_order' ? 'relative order' : 'vehicle assignment') + ' for ' +
+      JSON.stringify(group.stopIds) + ' on vehicle ' + JSON.stringify(group.vehicleId) +
+      ' (at stop ' + JSON.stringify(first.stopId) + ')');
   }
 
   return { rules, groups, stops, originalPlan, originalRoutes };

@@ -1,8 +1,12 @@
 import type { Problem } from './input.js';
+import type { solve } from './solve.js';
 import { readValidatedPlan } from './validate.js';
 
 export function reportSlack(problem: Problem, value: unknown) {
-  const plan = readValidatedPlan(problem, value);
+  return calculateSlack(problem, readValidatedPlan(problem, value));
+}
+
+export function calculateSlack(problem: Problem, plan: ReturnType<typeof solve>) {
   const stops = new Map(problem.stops.map((stop, index) => [stop.id, { stop, node: index + 1 }]));
   const vehicles = new Map(problem.vehicles.map(vehicle => [vehicle.id, vehicle]));
   const routes = plan.routes.map(route => {
