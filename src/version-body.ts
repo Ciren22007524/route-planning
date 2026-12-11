@@ -77,3 +77,13 @@ export function readVersionBody(body: Record<string, unknown>) {
   const contents = readPayload(caseValue, body.plan, lockFile);
   return { createdAt, previousVersionId, caseValue, locks, ...contents };
 }
+
+export function reviewFields(row: Record<string, unknown>, createdAt?: string) {
+  const reviewedAt = timestamp(row.reviewedAt, '$.reviewedAt');
+  if (createdAt !== undefined && reviewedAt < createdAt) throw new InputError('$.reviewedAt: cannot precede version creation');
+  const reviewer = text(row.reviewer, '$.reviewer');
+  const decision = row.decision;
+  if (decision !== 'approved' && decision !== 'rejected') throw new InputError('$.decision: expected approved or rejected');
+  const note = row.note === undefined ? undefined : text(row.note, '$.note');
+  return { reviewedAt, reviewer, decision, note };
+}

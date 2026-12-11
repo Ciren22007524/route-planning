@@ -1,4 +1,5 @@
 import { actualsLimitBytes } from './actual-csv.js';
+import { inspectHistory } from './history.js';
 import { calibrate } from './calibrate.js';
 import { reviewActuals } from './actuals.js';
 import { buildDelivery, deliveryLimitBytes, openDelivery, openVersion, quickDelay, type DelayKind } from './browser-dispatch.js';
@@ -41,12 +42,14 @@ let focusVehicle = '';
 let focusStop = '';
 let focusSide = 0;
 let generation = 0;
-let workspaceView: 'timeline' | 'dispatch' | 'actuals' = 'timeline';
+let workspaceView: 'timeline' | 'dispatch' | 'actuals' | 'history' = 'timeline';
 let deliverySide = 0;
 let downloading = false;
 let lastDeliveryPlan: Plan | undefined;
 const lockFiles = new WeakMap<Plan, { name: string; locks: unknown }>();
 const versions = new WeakMap<Plan, Awaited<ReturnType<typeof openVersion>>>();
+let history: Awaited<ReturnType<typeof inspectHistory>> | undefined;
+let historySelection = '';
 type Calibration = ReturnType<typeof calibrate>;
 const actualReports = new WeakMap<Plan, { name: string; report: ReturnType<typeof reviewActuals>; runId: string; calibration?: Calibration }>();
 
@@ -536,17 +539,137 @@ control<HTMLInputElement>('actuals-file').addEventListener('change', async event
   }
 });
 
+function renderHistory() {
+  const data = control('history-data');
+  data.replaceChildren();
+  const report = history?.report;
+  const picker = control<HTMLSelectElement>('history-version');
+  control('history-version-field').hidden = !report?.versions.length;
+  control('history-open').hidden = !report?.versions.length;
+  if (!report) {
+    control('history-summary').textContent = '選取多份交付檔，核對前版連結與核准紀錄。';
+    return;
+  }
+  control('history-summary').textContent = report.versions.length + ' 個版本 · ' +
+    report.reviews.length + ' 筆核准紀錄 · ' + report.forks.length + ' 處分岔';
+  const short = (id: string | null) => id ? id.slice(0, 12) : '—';
+  const parent = { root: '起始版本', linked: '已連結', missing: '缺少前版', inconsistent: '前版資料不一致' };
+  const reviewStatus = { linked: '已對應版本', missing_version: '缺少對應版本', before_version: '核准時間早於版本' };
+
+  function section(title: string, headers: string[], rows: string[][], empty: string) {
+    const region = element('section', 'actuals-section');
+    region.append(element('h3', '', title), rows.length ? table(headers, rows) : element('p', 'empty', empty));
+    data.append(region);
+  }
+  picker.replaceChildren(...report.versions.map(version => {
+    const option = element('option', '', short(version.id) + ' · ' + version.source);
+    option.value = version.id;
+    return option;
+  }));
+  if (!report.versions.some(version => version.id === historySelection)) historySelection = report.versions.at(-1)?.id ?? '';
+  picker.value = historySelection;
+
+  section('版本順序', ['版本', '來源', '建立時間（UTC）', '前版', '連結狀態', '排入／未排入'],
+    report.versions.map(version => [
+      short(version.id), version.source, version.createdAt, short(version.previousVersionId),
+      parent[version.parentStatus] + (version.recordedDiffMatches === false ? ' · 儲存差異不符' : ''),
+      version.servedOrders + '／' + version.unassignedOrders,
+    ]), '沒有可驗證的計畫版本。');
+
+  const chosen = report.versions.find(version => version.id === historySelection);
+  if (chosen) {
+    const detail = element('section', 'actuals-section');
+    detail.append(element('h3', '', '選定版本 · ' + short(chosen.id)),
+      element('p', 'empty history-id', '完整版本 ID ' + chosen.id));
+    data.append(detail);
+    if (chosen.changes) {
+      const { totalsDelta } = chosen.changes;
+      const visit = (value: typeof chosen.changes.changes[number]['before']) =>
+        value ? value.vehicleId + ' · 第 ' + value.sequence + ' 站 · ' + seconds(value.arrival) : '—';
+      section('與前版的停靠差異', ['停靠點', '前版', '此版', '抵達差（秒）'],
+        chosen.changes.changes.map(change => [change.previousStopId ? change.previousStopId + ' → ' + change.stopId : change.stopId,
+          visit(change.before), visit(change.after), change.arrivalDeltaSeconds === null ? '—' : difference(change.arrivalDeltaSeconds)]),
+        '前後版本的停靠安排相同。');
+      detail.append(element('p', 'empty', '排入 ' + difference(totalsDelta.servedOrders) +
+        ' 筆 · 行車 ' + difference(totalsDelta.travelSeconds) + ' 秒'));
+    }
+  }
+  section('版本分岔', ['共同前版', '前版狀態', '後續版本'],
+    report.forks.map(fork => [short(fork.parentId), fork.parentAvailable ? '已載入' : '缺少前版', fork.childIds.map(short).join('、')]),
+    '本次載入的版本沒有分岔。');
+  section('核准與拒絕', ['來源', '對應版本', '決定', '複核人', '時間（UTC）', '核對狀態', '備註'],
+    report.reviews.map(review => [review.source, short(review.versionId), review.decision === 'approved' ? '核准' : '拒絕',
+      review.reviewer, review.reviewedAt, reviewStatus[review.status], review.note ?? '—']), '尚無核准紀錄。');
+  if (report.invalid.length || report.duplicates.length) {
+    section('檔案問題', ['來源', '說明'], [
+      ...report.invalid.map(item => [item.source, item.message]),
+      ...report.duplicates.map(item => [item.source, '版本或紀錄 ' + short(item.id) + ' 已載入']),
+    ], '');
+  }
+}
+
+control('view-history').addEventListener('click', () => {
+  workspaceView = 'history';
+  message();
+  renderDispatch();
+});
+control('history-version').addEventListener('change', event => {
+  historySelection = (event.target as HTMLSelectElement).value;
+  renderHistory();
+});
+control('history-open').addEventListener('click', () => {
+  const item = history?.versions.get(historySelection);
+  if (!item) return;
+  generation++;
+  const { data, source } = item;
+  baselineCase = { value: data.caseValue, problem: data.problem, name: source };
+  versions.set(data.plan, data);
+  if (Array.isArray(data.locks) && data.locks.length) {
+    lockFiles.set(data.plan, { name: '來自版本 ' + data.id.slice(0, 12), locks: data.locks });
+  }
+  for (const id of ['base-case', 'base-plan', 'base-archive']) control<HTMLInputElement>(id).value = '';
+  workspaceView = 'dispatch';
+  applyBaseline(data.plan, '版本 ' + data.id.slice(0, 12));
+});
+control<HTMLInputElement>('history-files').addEventListener('change', async event => {
+  const input = event.target as HTMLInputElement;
+  const files = [...(input.files ?? [])];
+  if (!files.length) return;
+  input.value = '';
+  const ticket = ++generation;
+  message('正在核對版本與核准紀錄…');
+  try {
+    const result = await inspectHistory(files.map(file => ({
+      name: file.name, size: file.size, read: async () => new Uint8Array(await file.arrayBuffer()),
+    })));
+    if (ticket !== generation) return;
+    history = result;
+    historySelection = '';
+    renderDispatch();
+    message();
+  } catch (error) {
+    if (ticket === generation) message(error instanceof Error ? error.message : String(error), true);
+  }
+});
+
 function renderDispatch() {
   const targets = deliveryTargets();
   if (deliverySide >= targets.length) deliverySide = 0;
   const target = targets[deliverySide];
   const showingReview = workspaceView === 'dispatch' && target !== undefined;
-  control('workspace-actions').hidden = !target;
+  control('workspace-actions').hidden = false;
+  const showingHistory = workspaceView === 'history';
+  control('delivery-actions').hidden = !target || showingHistory;
+  control('history-view').hidden = !showingHistory;
+  control<HTMLButtonElement>('view-dispatch').disabled = !target;
+  control<HTMLButtonElement>('view-actuals').disabled = !target;
+  control('view-history').setAttribute('aria-pressed', String(showingHistory));
+  if (showingHistory) renderHistory();
   const showingActuals = workspaceView === 'actuals' && target !== undefined;
   control('actuals-view').hidden = !showingActuals;
-  control('timeline-view').hidden = showingReview || showingActuals;
+  control('timeline-view').hidden = showingReview || showingActuals || showingHistory;
   control('dispatch-view').hidden = !showingReview;
-  control('view-timeline').setAttribute('aria-pressed', String(!showingReview && !showingActuals));
+  control('view-timeline').setAttribute('aria-pressed', String(!showingReview && !showingActuals && !showingHistory));
   control('view-actuals').setAttribute('aria-pressed', String(showingActuals));
   control('view-dispatch').setAttribute('aria-pressed', String(showingReview));
   if (lastDeliveryPlan !== target?.plan) {
@@ -927,4 +1050,5 @@ onFile('other-plan', (value, name) => {
   render();
 });
 onFile('scenario-file', value => setScenario(value));
+renderDispatch();
 void loadDemo();

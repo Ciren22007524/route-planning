@@ -135,3 +135,6 @@ td { overflow-wrap: anywhere; }
 .calibration-form .check-field { display: flex; gap: 6px; align-items: center; font-size: 13px; padding-bottom: 7px; }
 .calibration-report { border: 1px solid #dedaf5; background: #fbfaff; margin: 0 17px 17px; border-radius: 8px; overflow: hidden; }
 .calibration-report .panel-title { padding-top: 12px; }
+
+.history-id { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#history-version-field { max-width: 100%; }

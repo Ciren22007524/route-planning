@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { comparePlanVersions } from './diff.js';
 import { InputError, record } from './input.js';
-import { canonicalJson, prepareVersion, readEnvelopeHeader, readVersionBody, text, timestamp } from './version-body.js';
+import { canonicalJson, prepareVersion, readEnvelopeHeader, readVersionBody, reviewFields } from './version-body.js';
 import { matchOrders } from './revise.js';
 
 type Kind = 'plan_version' | 'plan_review';
@@ -35,16 +35,6 @@ export function recordVersion(caseValue: unknown, planValue: unknown, metadata: 
     ? comparePlanVersions(matchOrders(parent.problem, contents.problem).orders, parent.plan, contents.plan)
     : null;
   return envelope({ ...body, previousVersionId: parent?.id ?? null, diff });
-}
-
-function reviewFields(row: Record<string, unknown>, createdAt: string) {
-  const reviewedAt = timestamp(row.reviewedAt, '$.reviewedAt');
-  if (reviewedAt < createdAt) throw new InputError('$.reviewedAt: cannot precede version creation');
-  const reviewer = text(row.reviewer, '$.reviewer');
-  const decision = row.decision;
-  if (decision !== 'approved' && decision !== 'rejected') throw new InputError('$.decision: expected approved or rejected');
-  const note = row.note === undefined ? undefined : text(row.note, '$.note');
-  return { reviewedAt, reviewer, decision, note };
 }
 
 export function recordReview(value: unknown, options: unknown) {

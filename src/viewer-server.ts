@@ -12,7 +12,7 @@ const files = new Map([
   ['/node_modules/fflate/esm/browser.js', ['node_modules/fflate/esm/browser.js', 'text/javascript; charset=utf-8']],
 ]);
 const modules = [
-  'actual-csv', 'actuals', 'browser', 'browser-dispatch', 'browser-model', 'calibrate', 'csv', 'delay', 'diagnose', 'diff', 'exact', 'heuristics', 'input',
+  'actual-csv', 'actuals', 'browser', 'browser-dispatch', 'browser-model', 'calibrate', 'csv', 'delay', 'diagnose', 'diff', 'exact', 'heuristics', 'history', 'input',
   'random', 'replan', 'revise', 'route', 'preflight', 'slack', 'solve', 'validate', 'version-body',
 ];
 for (const name of modules) files.set('/modules/' + name + '.js', ['dist/' + name + '.js', 'text/javascript; charset=utf-8']);

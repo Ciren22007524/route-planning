@@ -17,7 +17,7 @@ export function quickDelay(problem: Problem, plan: unknown, kind: DelayKind, tar
 export const deliveryLimitBytes = 32 * 1024 * 1024;
 const deliveryEntries = ['assigned.csv', 'unassigned.csv', 'version.json'] as const;
 
-async function versionDigest(body: unknown) {
+export async function recordDigest(body: unknown) {
   if (!globalThis.crypto?.subtle) throw new InputError('版本驗證需使用 localhost 或 HTTPS。');
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonicalJson(body)));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -29,8 +29,8 @@ function assertSize(bytes: number) {
 
 export async function openVersion(value: unknown) {
   const { id, body } = readEnvelopeHeader(value, 'plan_version');
-  if (await versionDigest(body) !== id) throw new InputError('version.json 的內容與版本 ID 不符。');
-  return { id, ...readVersionBody(body) };
+  if (await recordDigest(body) !== id) throw new InputError('version.json 的內容與版本 ID 不符。');
+  return { id, ...readVersionBody(body), recordedDiff: body.diff };
 }
 
 export async function openDelivery(data: Uint8Array) {
@@ -72,12 +72,12 @@ export async function openDelivery(data: Uint8Array) {
       throw new InputError(name + ' 與版本中的計畫不符。');
     }
   }
-  return version;
+  return { ...version, expandedBytes: total };
 }
 
 export async function buildDelivery(caseValue: unknown, plan: unknown, locks: unknown, createdAt: string) {
   const { body, contents } = prepareVersion(caseValue, plan, { createdAt, locks });
-  const id = await versionDigest(body);
+  const id = await recordDigest(body);
   const version = { id, body };
   const files = {
     'assigned.csv': strToU8(exportCsv(contents.problem, contents.plan, 'assigned')),

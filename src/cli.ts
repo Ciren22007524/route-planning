@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { InputError, parseCase, parseComparison, parseProblem } from './input.js';
 import { benchmark, solve } from './solve.js';
 import { batch, generate } from './batch.js';
@@ -15,6 +16,7 @@ import { simulateDelays } from './delay.js';
 import { recordVersion, recordReview, readVersion, verifyRecords } from './records.js';
 import { calibrate } from './calibrate.js';
 import { reviewActuals } from './actuals.js';
+import { inspectHistory } from './history.js';
 import { validatePlan } from './validate.js';
 
 const usage = 'Usage: route-planning solve <case.json|->\n' +
@@ -35,7 +37,8 @@ const usage = 'Usage: route-planning solve <case.json|->\n' +
   '       route-planning record-review <version.json|-> <review-input.json|->\n' +
   '       route-planning verify-record <version.json|-> [review-record.json|->]\n' +
   '       route-planning actuals <version.json|-> <actuals.csv|->\n' +
-  '       route-planning calibrate <version.json|-> <actuals.csv|-> [options.json|->]';
+  '       route-planning calibrate <version.json|-> <actuals.csv|-> [options.json|->]\n' +
+  '       route-planning history <delivery.zip|version.json|review.json> ...';
 
 function readText(file: string): string {
   let raw: string;
@@ -60,12 +63,24 @@ function writeJson(value: unknown) {
   process.stdout.write(JSON.stringify(value, null, 2) + '\n');
 }
 
-function main(args: string[]): void {
+async function main(args: string[]): Promise<void> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
     process.stdout.write(usage + '\n');
     return;
   }
   const [command, file, planFile, mode, locksFile] = args;
+  if (command === 'history') {
+    const { report } = await inspectHistory(args.slice(1).map(name => {
+      try {
+        return { name, size: statSync(name).size, read: () => readFile(name) };
+      } catch (error) {
+        return { name, size: 0, read: () => Promise.reject(error) };
+      }
+    }));
+    writeJson(report);
+    if (report.invalid.length) process.exitCode = 1;
+    return;
+  }
   if (command === 'calibrate' && (args.length === 3 || args.length === 4) &&
       args.filter(arg => arg === '-').length <= 1) {
     const version = readVersion(readJson(file));
@@ -158,7 +173,7 @@ function main(args: string[]): void {
 }
 
 try {
-  main(process.argv.slice(2));
+  await main(process.argv.slice(2));
 } catch (error) {
   if (error instanceof InputError) {
     process.stderr.write(error.message + '\n');
