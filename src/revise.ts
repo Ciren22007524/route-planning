@@ -33,7 +33,7 @@ export function matchOrders(previous: Problem, next: Problem) {
   return { orders, currentByPrevious, nextByStop };
 }
 
-function findWitness(problem: Problem, projected: number[][]): Witness {
+export function findWitness(problem: Problem, projected: number[][]): Witness {
   const routes = problem.vehicles.map((_, vehicle) => evaluateRoute(problem, vehicle, projected[vehicle]));
   const reduced = projected.map((order, vehicle) =>
     evaluateRoute(problem, vehicle, order.filter(stop => problem.locks?.vehicleByStop.has(stop))));

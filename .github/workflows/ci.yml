@@ -48,3 +48,4 @@ jobs:
           node dist/cli.js record-review "$version" examples/review-input.json > "$review"
           node dist/cli.js verify-record "$version" "$review"
           node dist/cli.js actuals examples/actual-version.json examples/delivery-actuals.csv
+          node dist/cli.js calibrate examples/actual-version.json examples/delivery-actuals.csv

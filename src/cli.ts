@@ -13,6 +13,7 @@ import { reportSlack } from './slack.js';
 import { preflight } from './preflight.js';
 import { simulateDelays } from './delay.js';
 import { recordVersion, recordReview, readVersion, verifyRecords } from './records.js';
+import { calibrate } from './calibrate.js';
 import { reviewActuals } from './actuals.js';
 import { validatePlan } from './validate.js';
 
@@ -33,7 +34,8 @@ const usage = 'Usage: route-planning solve <case.json|->\n' +
   '       route-planning record-version <case.json|-> <plan.json|-> <metadata.json|-> [parent-version.json|->]\n' +
   '       route-planning record-review <version.json|-> <review-input.json|->\n' +
   '       route-planning verify-record <version.json|-> [review-record.json|->]\n' +
-  '       route-planning actuals <version.json|-> <actuals.csv|->';
+  '       route-planning actuals <version.json|-> <actuals.csv|->\n' +
+  '       route-planning calibrate <version.json|-> <actuals.csv|-> [options.json|->]';
 
 function readText(file: string): string {
   let raw: string;
@@ -64,6 +66,12 @@ function main(args: string[]): void {
     return;
   }
   const [command, file, planFile, mode, locksFile] = args;
+  if (command === 'calibrate' && (args.length === 3 || args.length === 4) &&
+      args.filter(arg => arg === '-').length <= 1) {
+    const version = readVersion(readJson(file));
+    writeJson(calibrate(version, reviewActuals(version, readText(planFile)), mode === undefined ? undefined : readJson(mode)));
+    return;
+  }
   if (command === 'actuals' && args.length === 3 && (file !== '-' || planFile !== '-')) {
     writeJson(reviewActuals(readVersion(readJson(file)), readText(planFile)));
     return;

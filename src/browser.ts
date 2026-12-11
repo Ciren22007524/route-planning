@@ -1,4 +1,5 @@
 import { actualsLimitBytes } from './actual-csv.js';
+import { calibrate } from './calibrate.js';
 import { reviewActuals } from './actuals.js';
 import { buildDelivery, deliveryLimitBytes, openDelivery, openVersion, quickDelay, type DelayKind } from './browser-dispatch.js';
 import { preflight } from './preflight.js';
@@ -46,7 +47,8 @@ let downloading = false;
 let lastDeliveryPlan: Plan | undefined;
 const lockFiles = new WeakMap<Plan, { name: string; locks: unknown }>();
 const versions = new WeakMap<Plan, Awaited<ReturnType<typeof openVersion>>>();
-const actualReports = new WeakMap<Plan, { name: string; report: ReturnType<typeof reviewActuals>; runId: string }>();
+type Calibration = ReturnType<typeof calibrate>;
+const actualReports = new WeakMap<Plan, { name: string; report: ReturnType<typeof reviewActuals>; runId: string; calibration?: Calibration }>();
 
 function message(text = '', error = false) {
   status.textContent = text;
@@ -314,6 +316,96 @@ function openPending(side: number, stopId: string) {
   }
 }
 
+function downloadFile(filename: string, data: Blob) {
+  const link = element('a');
+  const url = URL.createObjectURL(data);
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function renderCalibration(report: Calibration | undefined, available: boolean) {
+  control('calibration-form').hidden = !available;
+  const output = control('calibration-data');
+  output.replaceChildren();
+  if (!report) return;
+
+  const panel = element('section', 'calibration-report');
+  panel.setAttribute('aria-label', '校正試算結果');
+  const header = element('header', 'panel-title');
+  const title = element('div');
+  const { minSamples, percentile, allowDecrease } = report.calibration;
+  title.append(element('h2', '', '校正試算結果'),
+    element('p', '', '至少 ' + minSamples + ' 筆樣本 · P' + percentile + ' · ' + (allowDecrease ? '允許下修' : '只上調估計')));
+  const exportButton = element('button', 'button secondary', '下載試算 JSON');
+  exportButton.type = 'button';
+  exportButton.addEventListener('click', () => downloadFile('calibration-' + report.versionId.slice(0, 12) + '.json',
+    new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' })));
+  header.append(title, exportButton);
+  panel.append(header);
+
+  const baseline = report.baseline.summary;
+  const candidate = report.candidate.summary;
+  if (!candidate) {
+    panel.append(element('p', 'empty', report.candidate.status === 'lock_conflict'
+      ? '候選時間與原交付鎖定衝突，沒有可比較的候選計畫。'
+      : '候選時間下的鎖定可行性尚未確認。'));
+  }
+  const rate = (value: number | null) => value === null
+    ? '—' : value.toLocaleString('zh-TW', { style: 'percent', maximumFractionDigits: 1 });
+  const count = (value: number | undefined) => value === undefined ? '—' : number(value);
+  const zero = (list: string[]) => list.length ? number(list.length) + ' 站 · ' + list.join('、') : '0 站';
+  const rows = [
+    ['排入筆數', count(baseline.servedOrders), count(candidate?.servedOrders)],
+    ['排入率', rate(baseline.servedRate), candidate ? rate(candidate.servedRate) : '—'],
+    ['下游零餘裕', zero(baseline.zeroDownstreamSlackStops), candidate ? zero(candidate.zeroDownstreamSlackStops) : '—'],
+  ];
+  const candidateReturns = new Map(candidate?.returns.map(route => [route.vehicleId, route.returnTime]));
+  for (const route of baseline.returns) {
+    const next = candidateReturns.get(route.vehicleId) ?? null;
+    if (route.returnTime === null && next === null) continue;
+    rows.push([route.vehicleId + ' 預計返倉', route.returnTime === null ? '—' : seconds(route.returnTime),
+      next === null ? '—' : seconds(next)]);
+  }
+  panel.append(table(['指標', '原估計重算', '候選估計重算'], rows));
+  const changed = report.diff?.changes.filter(change => change.fields.includes('assigned') || change.fields.includes('unassigned'));
+  if (changed?.length) {
+    panel.append(table(['停靠點', '排入變動'], changed.map(change =>
+      [change.stopId, change.fields.includes('assigned') ? '新增排入' : '改為未排入'])));
+  }
+  const status = { applied: '採用候選', insufficient_samples: '樣本不足', decrease_disabled: '下修未啟用', unchanged: '數值相同' };
+  const estimates = [
+    ...report.travel.map(leg => ({ ...leg, label: leg.fromNodeId + ' → ' + leg.toNodeId })),
+    ...report.service.map(stop => ({ ...stop, label: stop.stopId + ' 服務' })),
+  ];
+  panel.append(estimates.length ? table(['時間項目', '樣本數', '原估計（秒）', '實績分位（秒）', '候選（秒）', '處理'],
+    estimates.map(item => [
+      item.label, number(item.samples), number(item.originalSeconds), number(item.observedSeconds),
+      number(item.candidateSeconds), status[item.status],
+    ])) : element('p', 'empty', '此批次沒有可用於校正的完整實績時間。'));
+  output.append(panel);
+}
+
+control('calibration-form').addEventListener('submit', event => {
+  event.preventDefault();
+  operation(() => {
+    const target = deliveryTargets()[deliverySide];
+    const version = target && versions.get(target.plan);
+    const data = target && actualReports.get(target.plan);
+    if (!target || !version || !data) return;
+    data.calibration = calibrate(version, data.report, {
+      minSamples: control<HTMLInputElement>('calibration-samples').valueAsNumber,
+      percentile: control<HTMLInputElement>('calibration-percentile').valueAsNumber,
+      allowDecrease: control<HTMLInputElement>('calibration-decrease').checked,
+    });
+    renderActuals(target);
+    message('已完成校正試算。');
+  });
+});
+
 function renderActuals(target: DispatchTarget) {
   const version = versions.get(target.plan);
   const data = actualReports.get(target.plan);
@@ -326,6 +418,7 @@ function renderActuals(target: DispatchTarget) {
   input.disabled = !version;
   control('actuals-run-field').hidden = !data;
   control('actuals-source').textContent = data ? data.name + ' · ' + data.report.runs.length + ' 個批次' : '';
+  renderCalibration(data?.calibration, Boolean(data));
   const output = control('actuals-data');
   output.replaceChildren();
   if (!data) {
@@ -554,14 +647,7 @@ async function downloadDispatch() {
   renderDispatch();
   try {
     const archive = await buildDelivery(target.current.value, target.plan, lockFiles.get(target.plan)?.locks, new Date().toISOString());
-    const link = element('a');
-    const url = URL.createObjectURL(new Blob([new Uint8Array(archive.data).buffer], { type: 'application/zip' }));
-    link.href = url;
-    link.download = archive.filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    downloadFile(archive.filename, new Blob([new Uint8Array(archive.data).buffer], { type: 'application/zip' }));
     message('已產生 ' + target.label + ' 的交付 ZIP · 版本 ' + archive.id.slice(0, 12));
   } catch (error) {
     message(error instanceof Error ? error.message : String(error), true);

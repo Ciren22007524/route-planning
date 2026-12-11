@@ -106,6 +106,13 @@
           <label id="actuals-run-field" class="field" hidden>回顧批次<select id="actuals-run"></select></label>
           <p id="actuals-source" class="hint"></p>
         </div>
+        <form id="calibration-form" class="calibration-form" hidden>
+          <label class="field">最少樣本數<input id="calibration-samples" type="number" min="1" max="100" step="1" value="2" required></label>
+          <label class="field">採用百分位<input id="calibration-percentile" type="number" min="1" max="100" step="1" value="75" required></label>
+          <label class="check-field"><input id="calibration-decrease" type="checkbox">允許下修時間</label>
+          <button class="button" type="submit">試算校正</button>
+        </form>
+        <div id="calibration-data"></div>
         <div id="actuals-data"></div>
       </section>
     </div>
