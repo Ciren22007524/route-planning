@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>配送工作台 · Route Planning</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/modules/browser.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>配送工作台</span></div>
+    <div class="top-actions"><span class="local-status"><i></i>本機瀏覽</span><button id="demo" class="button alternate" type="button">載入範例</button></div>
+  </header>
+  <main class="workspace">
+    <aside class="controls" aria-label="資料與比較設定">
+      <section class="control-section">
+        <h2>基準計畫</h2>
+        <label class="field archive-input">開啟交付 ZIP 或版本 JSON
+          <input id="base-archive" type="file" accept=".zip,.json,application/zip,application/json">
+        </label>
+        <label class="field">案例 JSON<input id="base-case" type="file" accept=".json,application/json"></label>
+        <label class="field">計畫 JSON<input id="base-plan" type="file" accept=".json,application/json" disabled></label>
+        <button class="button" id="solve-base" type="button" disabled>從案例產生計畫</button>
+      </section>
+      <section class="control-section">
+        <h2>比較</h2>
+        <label class="field">比較方式
+          <select id="mode" disabled>
+            <option value="none">單一計畫</option>
+            <option value="plan">兩版計畫</option>
+            <option value="scenario">條件試算</option>
+            <option value="delay">延誤模擬</option>
+          </select>
+        </label>
+        <div id="compare-plan" hidden>
+          <label class="field archive-input">開啟比較版交付檔
+            <input id="other-archive" type="file" accept=".zip,.json,application/zip,application/json">
+          </label>
+          <label class="field">比較案例 JSON（選填）<input id="other-case" type="file" accept=".json,application/json"></label>
+          <label class="field">比較計畫 JSON<input id="other-plan" type="file" accept=".json,application/json"></label>
+        </div>
+        <div id="compare-file" hidden>
+          <label class="field"><span id="scenario-label">情境 JSON</span><input id="scenario-file" type="file" accept=".json,application/json"></label>
+        </div>
+        <form id="quick-delay" class="quick-delay" hidden>
+          <h3>快速試算</h3>
+          <label class="field">延誤類型
+            <select id="delay-kind">
+              <option value="departure_delay">晚出車</option>
+              <option value="service_overrun">服務超時</option>
+            </select>
+          </label>
+          <label class="field"><span id="delay-target-label">車輛</span><select id="delay-target"></select></label>
+          <label class="field">延誤（分鐘）
+            <input id="delay-minutes" type="number" min="1" max="150119987579016" step="1" value="15" required>
+          </label>
+          <button id="run-delay" class="button" type="submit">套用延誤</button>
+        </form>
+        <label id="variant-field" class="field" hidden>選擇情境<select id="variant"></select></label>
+        <p id="compare-help" class="hint" hidden></p>
+      </section>
+    </aside>
+    <div class="content">
+      <header class="page-heading">
+        <div><h1>配送時間軸</h1><p id="sources" class="sources">正在讀取合成範例…</p></div>
+        <span class="time-unit">相對案例起點</span>
+      </header>
+      <p id="status" class="status" aria-live="polite" hidden></p>
+      <div id="workspace-actions" class="workspace-actions" hidden>
+        <nav class="view-nav" aria-label="工作台檢視">
+          <button id="view-timeline" class="tab" type="button" aria-pressed="true">時間軸</button>
+          <button id="view-actuals" class="tab" type="button" aria-pressed="false">實績回顧</button>
+          <button id="view-history" class="tab" type="button" aria-pressed="false">交付歷程</button>
+          <button id="view-dispatch" class="tab" type="button" aria-pressed="false">出車前複核</button>
+        </nav>
+        <div id="delivery-actions" class="delivery-actions">
+          <label class="delivery-target">交付方案<select id="dispatch-target"></select></label>
+          <button id="download-dispatch" type="button" class="button">下載交付 ZIP</button>
+        </div>
+      </div>
+      <div id="timeline-view">
+        <section id="metrics" class="metrics" aria-label="配送統計"></section>
+        <div id="boards" class="boards"></div>
+        <div id="details" class="details"></div>
+      </div>
+      <section id="dispatch-view" class="panel" aria-label="出車前複核" hidden>
+        <header class="panel-title">
+          <div><h2>出車前複核</h2><p id="review-target"></p></div>
+          <span id="review-state" class="badge"></span>
+        </header>
+        <div class="lock-controls">
+          <label class="field">鎖定檔 JSON（選填）<input id="dispatch-locks" type="file" accept=".json,application/json"></label>
+          <button id="clear-locks" type="button" class="button secondary" hidden>移除鎖定檔</button>
+          <p id="lock-summary" class="hint"></p>
+        </div>
+        <div id="review-results"></div>
+      </section>
+      <section id="actuals-view" class="panel" aria-label="配送實績回顧" hidden>
+        <header class="panel-title">
+          <div><h2>配送實績回顧</h2><p id="actuals-version"></p></div>
+          <button id="actuals-demo" class="button secondary" type="button">載入實績範例</button>
+        </header>
+        <div class="lock-controls">
+          <label class="field">實績 CSV<input id="actuals-file" type="file" accept=".csv,text/csv" disabled></label>
+          <label id="actuals-run-field" class="field" hidden>回顧批次<select id="actuals-run"></select></label>
+          <p id="actuals-source" class="hint"></p>
+        </div>
+        <form id="calibration-form" class="calibration-form" hidden>
+          <label class="field">最少樣本數<input id="calibration-samples" type="number" min="1" max="100" step="1" value="2" required></label>
+          <label class="field">採用百分位<input id="calibration-percentile" type="number" min="1" max="100" step="1" value="75" required></label>
+          <label class="check-field"><input id="calibration-decrease" type="checkbox">允許下修時間</label>
+          <button class="button" type="submit">試算校正</button>
+        </form>
+        <div id="calibration-data"></div>
+        <div id="actuals-data"></div>
+      </section>
+      <section id="history-view" class="panel" aria-label="交付版本歷程" hidden>
+        <header class="panel-title">
+          <div><h2>交付版本歷程</h2><p id="history-summary"></p></div>
+        </header>
+        <div class="lock-controls">
+          <label class="field">交付 ZIP、版本與核准紀錄
+            <input id="history-files" type="file" multiple accept=".zip,.json,application/zip,application/json">
+          </label>
+          <label id="history-version-field" class="field" hidden>查看版本<select id="history-version"></select></label>
+          <button id="history-open" class="button secondary" type="button" hidden>開啟此版為基準計畫</button>
+        </div>
+        <div id="history-data"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

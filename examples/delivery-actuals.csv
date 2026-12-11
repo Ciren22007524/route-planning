@@ -1,0 +1,7 @@
+version_id,run_id,record_type,vehicle_id,shipment_id,stop_id,sequence,arrival_seconds,service_start_seconds,departure_seconds,return_seconds,stop_count
+afbc1f18e74d4adadbe39b4f4c36cf40bef66ecc37706da71a35a186119e87f3,morning,route,van-01,,,,,,800,3980,2
+afbc1f18e74d4adadbe39b4f4c36cf40bef66ecc37706da71a35a186119e87f3,morning,stop,van-01,shipment-demo-012,,1,1440,2460,2730,,
+afbc1f18e74d4adadbe39b4f4c36cf40bef66ecc37706da71a35a186119e87f3,morning,stop,van-01,shipment-demo-043,,2,3170,3200,3320,,
+afbc1f18e74d4adadbe39b4f4c36cf40bef66ecc37706da71a35a186119e87f3,afternoon,route,van-01,,,,,,740,4900,2
+afbc1f18e74d4adadbe39b4f4c36cf40bef66ecc37706da71a35a186119e87f3,afternoon,stop,van-01,shipment-demo-012,,1,1300,1300,1480,,
+afbc1f18e74d4adadbe39b4f4c36cf40bef66ecc37706da71a35a186119e87f3,afternoon,stop,van-01,shipment-demo-043,,2,1960,1960,2080,,

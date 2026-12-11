@@ -1,0 +1,21 @@
+{
+  "depot": { "id": "depot" },
+  "vehicles": [
+    { "id": "van-01", "capacityGrams": 100, "earliestDeparture": 0, "latestReturn": 10 }
+  ],
+  "stops": [
+    { "id": "A", "weightGrams": 100, "windowStart": 0, "windowEnd": 10, "serviceSeconds": 3 },
+    { "id": "B", "weightGrams": 100, "windowStart": 0, "windowEnd": 1, "serviceSeconds": 1 },
+    { "id": "C", "weightGrams": 200, "windowStart": 0, "windowEnd": 15, "serviceSeconds": 1 }
+  ],
+  "matrix": {
+    "nodeIds": ["depot", "A", "B", "C"],
+    "seconds": [[0, 4, 4, 4], [4, 0, 4, 4], [4, 4, 0, 4], [4, 4, 4, 0]]
+  },
+  "settings": { "algorithm": "exact" },
+  "scenarios": [
+    { "name": "add-van", "type": "add_vehicle", "vehicle": { "id": "van-02", "capacityGrams": 200, "earliestDeparture": 0, "latestReturn": 10 } },
+    { "name": "extend-shift", "type": "extend_shift", "vehicleId": "van-01", "seconds": 2 },
+    { "name": "widen-window", "type": "widen_window", "stopId": "B", "windowStart": 0, "windowEnd": 5 }
+  ]
+}

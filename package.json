@@ -1,0 +1,25 @@
+{
+  "name": "route-planning",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "route-planning": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "viewer": "npm run build && node dist/viewer-server.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "ajv": "^8.18.0",
+    "typescript": "~5.9.3"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  }
+}
