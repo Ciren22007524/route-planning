@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://route-planning.example/schemas/delay-scenarios.schema.json",
+  "title": "Fixed-route dispatch delay scenarios",
+  "type": "object",
+  "required": ["scenarios"],
+  "properties": {
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "required": ["name", "events"],
+        "properties": {
+          "name": { "$ref": "#/$defs/id" },
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["type", "vehicleId", "seconds"],
+                  "properties": {
+                    "type": { "const": "departure_delay" },
+                    "vehicleId": { "$ref": "#/$defs/id" },
+                    "seconds": { "$ref": "#/$defs/seconds" }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["type", "stopId", "seconds"],
+                  "properties": {
+                    "type": { "const": "service_overrun" },
+                    "stopId": { "$ref": "#/$defs/id" },
+                    "seconds": { "$ref": "#/$defs/seconds" }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "\\S" },
+    "seconds": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+  }
+}

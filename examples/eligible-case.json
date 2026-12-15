@@ -1,0 +1,17 @@
+{
+  "depot": { "id": "warehouse" },
+  "vehicles": [
+    { "id": "standard", "capacityGrams": 5000, "earliestDeparture": 0, "latestReturn": 3600 },
+    { "id": "chilled", "capacityGrams": 3000, "earliestDeparture": 0, "latestReturn": 3600, "capabilities": ["chilled"] }
+  ],
+  "stops": [
+    { "id": "cold", "shipmentId": "DEMO-COLD", "weightGrams": 1400, "windowStart": 600, "windowEnd": 1800, "serviceSeconds": 120, "requiredCapabilities": ["chilled"] },
+    { "id": "standard-only", "shipmentId": "DEMO-STANDARD", "weightGrams": 800, "windowStart": 0, "windowEnd": 2400, "serviceSeconds": 90, "eligibleVehicleIds": ["standard"] },
+    { "id": "frozen", "shipmentId": "DEMO-FROZEN", "weightGrams": 800, "windowStart": 0, "windowEnd": 2400, "serviceSeconds": 90, "requiredCapabilities": ["frozen"] }
+  ],
+  "matrix": {
+    "nodeIds": ["warehouse", "cold", "standard-only", "frozen"],
+    "seconds": [[0, 300, 240, 360], [320, 0, 150, 280], [250, 170, 0, 250], [380, 260, 240, 0]]
+  },
+  "settings": { "algorithm": "2-opt", "iterations": 20 }
+}

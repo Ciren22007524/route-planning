@@ -1,0 +1,92 @@
+{
+  "depot": {
+    "id": "D"
+  },
+  "vehicles": [
+    {
+      "id": "van-1",
+      "capacityGrams": 3000,
+      "earliestDeparture": 0,
+      "latestReturn": 200
+    },
+    {
+      "id": "van-3",
+      "capacityGrams": 3000,
+      "earliestDeparture": 3,
+      "latestReturn": 200
+    }
+  ],
+  "stops": [
+    {
+      "id": "A",
+      "shipmentId": "synthetic-A",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "B-relabel",
+      "shipmentId": "synthetic-B",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "C",
+      "shipmentId": "synthetic-C",
+      "weightGrams": 1000,
+      "windowStart": 30,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "F",
+      "shipmentId": "synthetic-F",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "G",
+      "shipmentId": "synthetic-G",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 160,
+      "serviceSeconds": 3
+    },
+    {
+      "id": "H",
+      "shipmentId": "synthetic-H",
+      "weightGrams": 1000,
+      "windowStart": 0,
+      "windowEnd": 18,
+      "serviceSeconds": 3
+    }
+  ],
+  "matrix": {
+    "nodeIds": [
+      "D",
+      "A",
+      "B-relabel",
+      "C",
+      "F",
+      "G",
+      "H"
+    ],
+    "seconds": [
+      [0, 14, 9, 15, 19, 17, 8],
+      [23, 0, 13, 1, 5, 40, 15],
+      [12, 7, 0, 6, 10, 29, 12],
+      [24, 1, 12, 0, 4, 41, 18],
+      [32, 9, 20, 8, 0, 49, 22],
+      [13, 27, 22, 28, 32, 0, 16],
+      [9, 13, 11, 17, 15, 15, 0]
+    ]
+  },
+  "settings": {
+    "algorithm": "exact"
+  }
+}

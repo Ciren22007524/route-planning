@@ -1,0 +1,52 @@
+name: Route planning CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Smoke-test the CLI
+        run: |
+          plan="$RUNNER_TEMP/route-plan.json"
+          node dist/cli.js solve examples/logistics-case.json > "$plan"
+          node dist/cli.js validate examples/logistics-case.json "$plan"
+          node dist/cli.js csv examples/logistics-case.json "$plan" assigned
+          node dist/cli.js diff examples/logistics-case.json examples/logistics-plan.json "$plan"
+          node dist/cli.js replan examples/logistics-case.json "$plan" examples/route-locks.json
+          node dist/cli.js logistics-draft examples/logistics-snapshot.json
+          reference="$RUNNER_TEMP/route-reference.json"
+          revision="$RUNNER_TEMP/route-revision.json"
+          revised="$RUNNER_TEMP/route-revised-plan.json"
+          node dist/cli.js solve cases/small.json > "$reference"
+          node dist/cli.js revise cases/small.json examples/revision-next.json "$reference" examples/revision-locks.json > "$revision"
+          node -e 'console.log(JSON.stringify(require(process.argv[1]).plan))' "$revision" > "$revised"
+          node dist/cli.js validate examples/revision-next.json "$revised"
+          node dist/cli.js slack examples/revision-next.json "$revised"
+          node dist/cli.js preflight examples/logistics-case.json "$plan" examples/route-locks.json
+          node dist/cli.js simulate-delays examples/logistics-case.json "$plan" examples/dispatch-delays.json
+          eligible="$RUNNER_TEMP/eligible-plan.json"
+          version="$RUNNER_TEMP/plan-version.json"
+          review="$RUNNER_TEMP/plan-review.json"
+          node dist/cli.js solve examples/eligible-case.json > "$eligible"
+          node dist/cli.js record-version examples/eligible-case.json "$eligible" examples/version-metadata.json > "$version"
+          node dist/cli.js record-review "$version" examples/review-input.json > "$review"
+          node dist/cli.js verify-record "$version" "$review"
+          node dist/cli.js actuals examples/actual-version.json examples/delivery-actuals.csv
+          node dist/cli.js calibrate examples/actual-version.json examples/delivery-actuals.csv
+          node dist/cli.js history "$version" "$review"

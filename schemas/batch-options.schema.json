@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://route-planning.example/schemas/batch-options.schema.json",
+  "title": "Synthetic case generation and batch options",
+  "type": "object",
+  "properties": {
+    "generation": {
+      "type": "object",
+      "properties": {
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "stopCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "vehicleCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "seed",
+        "stopCount",
+        "vehicleCount"
+      ]
+    },
+    "comparison": {
+      "type": "array",
+      "items": {
+        "$ref": "case.schema.json#/$defs/settings"
+      },
+      "minItems": 1
+    },
+    "caseCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "repeats": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30
+    }
+  },
+  "required": [
+    "generation"
+  ]
+}

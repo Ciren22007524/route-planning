@@ -1,0 +1,54 @@
+{
+  "depotId": "depot",
+  "solver": {
+    "algorithm": "2-opt",
+    "iterations": 20,
+    "departurePolicy": "minimize-waiting",
+    "ejectionBudget": 1000,
+    "iterationsExecuted": 1,
+    "terminationReason": "local_optimum",
+    "ejection": {
+      "proposalsTested": 0,
+      "ordersAdded": 0
+    }
+  },
+  "routes": [
+    {
+      "vehicleId": "van-01",
+      "departure": 720,
+      "returnTime": 2520,
+      "loadGrams": 2200,
+      "travelSeconds": 1500,
+      "waitingSeconds": 0,
+      "serviceSeconds": 300,
+      "stops": [
+        {
+          "stopId": "stop-a",
+          "shipmentId": "shipment-demo-012",
+          "arrival": 1200,
+          "serviceStart": 1200,
+          "departure": 1380,
+          "waitingSeconds": 0
+        },
+        {
+          "stopId": "stop-b",
+          "shipmentId": "shipment-demo-043",
+          "arrival": 1740,
+          "serviceStart": 1740,
+          "departure": 1860,
+          "waitingSeconds": 0
+        }
+      ]
+    }
+  ],
+  "unassigned": [],
+  "totals": {
+    "servedOrders": 2,
+    "unassignedOrders": 0,
+    "travelSeconds": 1500,
+    "waitingSeconds": 0,
+    "serviceSeconds": 300,
+    "vehiclesUsed": 1,
+    "solveMilliseconds": 0.7505609999999976
+  }
+}

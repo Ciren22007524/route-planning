@@ -1,0 +1,21 @@
+{
+  "depot": { "id": "depot" },
+  "vehicles": [
+    { "id": "van-01", "capacityGrams": 2500, "earliestDeparture": 0, "latestReturn": 4800 }
+  ],
+  "eligibility": { "statuses": ["READY_TO_SHIP"], "serviceTypes": ["HOME_DELIVERY"] },
+  "shipments": [
+    { "id": "shipment-demo-012", "status": "READY_TO_SHIP", "service_type": "HOME_DELIVERY" },
+    { "id": "shipment-demo-043", "status": "READY_TO_SHIP", "service_type": "HOME_DELIVERY", "preferred_time_slot": "AFTERNOON" },
+    { "id": "shipment-demo-087", "status": "DELIVERED", "service_type": "HOME_DELIVERY" }
+  ],
+  "planningByShipmentId": {
+    "shipment-demo-012": { "weightGrams": 800, "windowStart": 1200, "windowEnd": 2400, "serviceSeconds": 180 },
+    "shipment-demo-043": { "windowStart": 1500, "windowEnd": 3600, "serviceSeconds": 120 }
+  },
+  "matrix": {
+    "nodeIds": ["shipment-demo-043", "depot", "shipment-demo-012"],
+    "seconds": [[0, 660, 390], [720, 0, 480], [360, 540, 0]]
+  },
+  "settings": { "algorithm": "2-opt", "iterations": 20, "departurePolicy": "minimize-waiting" }
+}

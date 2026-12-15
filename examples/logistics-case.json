@@ -1,0 +1,15 @@
+{
+  "depot": { "id": "depot" },
+  "vehicles": [
+    { "id": "van-01", "capacityGrams": 2500, "earliestDeparture": 0, "latestReturn": 4800 }
+  ],
+  "stops": [
+    { "id": "stop-a", "shipmentId": "shipment-demo-012", "weightGrams": 800, "windowStart": 1200, "windowEnd": 2400, "serviceSeconds": 180 },
+    { "id": "stop-b", "shipmentId": "shipment-demo-043", "weightGrams": 1400, "windowStart": 1500, "windowEnd": 3600, "serviceSeconds": 120 }
+  ],
+  "matrix": {
+    "nodeIds": ["depot", "stop-a", "stop-b"],
+    "seconds": [[0, 480, 720], [540, 0, 360], [660, 390, 0]]
+  },
+  "settings": { "algorithm": "2-opt", "iterations": 20, "ejectionBudget": 1000, "departurePolicy": "minimize-waiting" }
+}
